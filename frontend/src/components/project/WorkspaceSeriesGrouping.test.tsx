@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Home from '@/app/page';
 import { WORKSPACE_HASH } from '@/lib/appRoutes';
@@ -19,6 +19,7 @@ vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 vi.mock('framer-motion', () => ({ motion: { div: ({ children, initial, animate, ...props }: any) => <div {...props}>{children}</div> } }));
 vi.mock('@/components/layout/AppShell', () => ({ default: ({ children }: any) => <div>{children}</div> }));
 vi.mock('@/components/canvas/CreativeCanvas', () => ({ default: () => null }));
+vi.mock('@/components/MotionHome', () => ({ default: () => null }));
 vi.mock('@/components/layout/TauriMenuListener', () => ({ default: () => null }));
 vi.mock('@/components/project/CreateProjectDialog', () => ({ default: () => null }));
 vi.mock('@/components/project/EnvConfigDialog', () => ({ default: () => null }));
@@ -57,9 +58,22 @@ it('keeps 60 episodes out of standalone projects while series metadata is missin
 it('continues to show a genuinely independent project while series metadata is unavailable', async () => {
   state.projects = [...state.projects, { id: 'standalone', title: '独立短片' }];
   render(<Home />);
+  fireEvent.click(screen.getByRole('button', { name: /standaloneGroup/ }));
   const section = await screen.findByRole('region', { name: 'standaloneGroup' });
   expect(section).toHaveTextContent('独立短片');
   expect(screen.getAllByTestId('project-card')).toHaveLength(1);
   expect(section).not.toHaveTextContent('第1集');
   expect(screen.getByRole('status')).toHaveTextContent('seriesMetadataPending');
+});
+
+it('uses series episode IDs when a project has no series_id', async () => {
+  state.projects = [{ id: 'episode-1', title: '第1集' }];
+  state.seriesList = [{ id: 'series-60', title: '武林传', episode_ids: ['episode-1'] }];
+  getProjects.mockResolvedValue(state.projects);
+  getSeriesEpisodes.mockResolvedValue([]);
+  render(<Home />);
+  expect(await screen.findByRole('region', { name: '武林传' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /standaloneGroup/ }));
+  expect(screen.queryByRole('region', { name: 'standaloneGroup' })).not.toBeInTheDocument();
+  expect(screen.getByText('emptyStandalone')).toBeInTheDocument();
 });

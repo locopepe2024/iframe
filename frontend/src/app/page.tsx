@@ -481,6 +481,7 @@ export default function Home() {
   const [wsSearch, setWsSearch] = useState("");
   const online = useOnline();
   const [wsStatus, setWsStatus] = useState<DerivedStatus | "all">("all");
+  const [wsKind, setWsKind] = useState<"series" | "project">("series");
   const [viewMode, setViewMode] = useState<"gallery" | "list">("gallery");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectStep, setProjectStep] = useState<string | null>(null);
@@ -794,7 +795,9 @@ export default function Home() {
 
   // series_id is the project's persisted membership; a missing series
   // list entry must never turn one of its episodes into an independent project.
-  const standaloneProjects = projects.filter(project => !project.series_id);
+  const seriesMembership = new Map(seriesList.flatMap(series =>
+    (series.episode_ids || []).map(episodeId => [episodeId, series.id] as const)));
+  const standaloneProjects = projects.filter(project => !project.series_id && !seriesMembership.has(project.id));
   const knownSeriesIds = new Set(seriesList.map(series => series.id));
   const pendingSeriesIds = new Set(projects.filter(project =>
     project.series_id && !knownSeriesIds.has(project.series_id)).map(project => project.series_id));
@@ -859,7 +862,10 @@ export default function Home() {
     }
 
     // Workspace view — Line B skeleton
-    const wsAllProjects: Project[] = [...Object.values(seriesEpisodes).flat(), ...standaloneProjects];
+    const wsAllProjects: Project[] = wsKind === "series"
+      ? Array.from(new Map([...projects.filter(project => project.series_id || seriesMembership.has(project.id)),
+        ...Object.values(seriesEpisodes).flat()].map(project => [project.id, project])).values())
+      : standaloneProjects;
     const wsStatusCounts: Record<"all" | DerivedStatus, number> = {
       all: wsAllProjects.length,
       completed: 0,
@@ -885,7 +891,11 @@ export default function Home() {
     // and the filtered-empty count below (avoids the two diverging).
     const wsSeriesGroups = seriesList.map((s) => {
       const seriesTitleMatched = wsQuery.length > 0 && s.title.toLowerCase().includes(wsQuery);
-      const episodes = [...(seriesEpisodes[s.id] || projects.filter((project) => project.series_id === s.id))]
+      const episodes = Array.from(new Map([
+        ...projects.filter(project => project.series_id === s.id ||
+          (!project.series_id && seriesMembership.get(project.id) === s.id)),
+        ...(seriesEpisodes[s.id] || []),
+      ].map(project => [project.id, project])).values())
         .sort((a, b) => (a.episode_number || 0) - (b.episode_number || 0));
       const eps = [...episodes]
         .filter((ep) => wsMatch(ep, seriesTitleMatched));
@@ -893,7 +903,7 @@ export default function Home() {
       return { s, eps, cover, episodeCount: episodes.length || s.episode_ids?.length || 0 };
     });
     const wsVisibleStandalone = standaloneProjects.filter((p) => wsMatch(p));
-    const wsVisibleCount = wsVisibleStandalone.length + wsSeriesGroups.filter(({ s, eps }) =>
+    const wsVisibleCount = wsKind === "project" ? wsVisibleStandalone.length : wsSeriesGroups.filter(({ s, eps }) =>
       eps.length > 0 || (wsStatus === "all" && (!wsQuery || s.title.toLowerCase().includes(wsQuery)))
     ).length;
     return (
@@ -974,6 +984,15 @@ export default function Home() {
 
         {/* Toolbar — 状态横向筛选 + 搜索 + 视图切换 */}
         <div className="px-7 pb-2 flex flex-wrap items-center gap-3">
+          <div className="inline-flex p-[3px] rounded-full bg-surface-inset atelier-pill-tabs" role="group" aria-label={t("workspaceKindAria")}>
+            {(["series", "project"] as const).map(kind => (
+              <button key={kind} type="button" aria-pressed={wsKind === kind} onClick={() => setWsKind(kind)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[0.6875rem] font-semibold transition-colors ${wsKind === kind ? "text-foreground atelier-pill-tab-active bg-surface shadow-sm" : "text-text-muted hover:text-foreground"}`}>
+                {t(kind === "series" ? "series" : "standaloneGroup")}
+                <span className="font-mono text-[0.59375rem] text-text-secondary">{kind === "series" ? seriesList.length : standaloneProjects.length}</span>
+              </button>
+            ))}
+          </div>
           <div className="inline-flex p-[3px] rounded-full bg-surface-inset atelier-pill-tabs" role="tablist" aria-label={t("statusFilterAria")} onKeyDown={rovingKeyDown}>
             {wsStatusPills.map((pill) => {
               const on = wsStatus === pill.id;
@@ -1078,6 +1097,14 @@ export default function Home() {
                 {t("syncFromBackend")}
               </button>
             </motion.div>
+          ) : wsVisibleCount === 0 && !wsFiltering ? (
+            <div className="flex flex-col items-center gap-4 py-16 text-center">
+              <p className="text-sm text-text-secondary">{t(wsKind === "series" ? "emptySeries" : "emptyStandalone")}</p>
+              <button type="button" onClick={() => wsKind === "series" ? setIsSeriesDialogOpen(true) : setIsDialogOpen(true)}
+                className="glass-button inline-flex items-center gap-2 text-sm font-semibold">
+                <Plus size={15} />{t(wsKind === "series" ? "createSeries" : "createProject")}
+              </button>
+            </div>
           ) : wsFiltering && wsVisibleCount === 0 ? (
             <motion.div
               initial={{ opacity: 0 }}
@@ -1098,7 +1125,7 @@ export default function Home() {
             <div className="flex flex-col gap-2">
               {/* One directory entry per series; episodes live in the series view. */}
               <div className={viewMode === "list" ? "flex flex-col gap-2" : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-4"}>
-              {wsSeriesGroups.map(({ s, eps, cover, episodeCount }) => {
+              {wsKind === "series" && wsSeriesGroups.map(({ s, eps, cover, episodeCount }) => {
                 if (eps.length === 0 && wsFiltering && (wsStatus !== "all" || !s.title.toLowerCase().includes(wsQuery))) return null;
                 return (
                   <section key={`grp-${s.id}`} aria-label={s.title} className="relative" data-series-actions onBlur={(event) => {
@@ -1132,7 +1159,7 @@ export default function Home() {
 
               {/* Standalone projects group */}
               {(() => {
-                if (standaloneProjects.length === 0) return null;
+                if (wsKind !== "project" || standaloneProjects.length === 0) return null;
                 const sp = wsVisibleStandalone;
                 if (sp.length === 0 && wsFiltering) return null;
                 return (
