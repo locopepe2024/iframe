@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import clsx from "clsx";
-import { MoreHorizontal } from "lucide-react";
+import { MessagesSquare, MoreHorizontal } from "lucide-react";
+import { isTauri } from "@/lib/transport";
 import { GLOBAL_NAV_ITEMS, type GlobalTab } from "./GlobalSidebar";
 
 /**
@@ -70,7 +71,11 @@ export default function BottomTabBar({
         <span className="text-[0.625rem] font-medium">{t("more")}</span>
       </button>
       {moreOpen && (
-        <div role="menu" className="absolute bottom-[calc(100%+8px)] right-2 w-52 overflow-hidden rounded-lg border border-glass-border bg-elevated p-1.5 shadow-xl">
+        <div role="menu" className="absolute bottom-[calc(100%+8px)] right-2 max-h-[75dvh] w-52 overflow-y-auto rounded-lg border border-glass-border bg-elevated p-1.5 shadow-xl">
+          {!isTauri() && <a role="menuitem" href="/tavern" className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm text-foreground hover:bg-hover-bg">
+            <MessagesSquare size={18} className="text-text-muted" />
+            青溪镇酒馆
+          </a>}
           {moreItems.map(({ id, icon: Icon, hash }) => (
             <button key={id} role="menuitem" type="button" onClick={() => navigate(id, hash)} className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-foreground hover:bg-hover-bg">
               <Icon size={18} className={activeTab === id ? "text-primary" : "text-text-muted"} />
