@@ -14,6 +14,23 @@ function playtestPrefix() {
 }
 
 type Turn = { question: string; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[] };
+type Place = "原场景" | "船上" | "江宁城";
+
+function travel(place: Place, input: string, name: string) {
+    const action = input.replace(/[。！!]$/, "").replace(/^我(?:已(?:经)?)?/, "");
+    if (/^(?:离开(?:江灼|苏砚|青溪镇)[，、\s]*)?登船(?:而走|离开)?$/.test(action)) {
+        return place === "原场景"
+            ? {place: "船上" as const, text: "船已离岸，原先的长街渐渐远去。你可以观察河面，也可以前往江宁城。"}
+            : {place, text: "此处无法再次登船。"};
+    }
+    if (/^(?:来到|前往|抵达|到达|去)江宁城$/.test(action)) {
+        if (place === "原场景") return {place, text: "江宁城与此处隔着一段水路。你得先登船。"};
+        return {place: "江宁城" as const, text: place === "船上" ? "船靠上江宁城码头，岸边传来脚步声。你已结束青溪镇的这一场。" : "你已经在江宁城码头。"};
+    }
+    if (place !== "原场景") return {place, text: /^(?:观察|查看|看看)/.test(action)
+        ? (place === "船上" ? "船边水声不断，青溪镇已落在身后。" : "眼前是江宁城码头，来船正靠在岸边。")
+        : `你在${place}，${name}仍在原场，听不到你说的话。`};
+}
 
 function placement(q: string) {
     const match = /^我把(?:手里的|手中的)?([\p{Script=Han}]{1,8}?)(?:放到|放在|移到)(桌上|窗边|柜台上|椅子上)[。！!]?$/u.exec(q);
@@ -32,6 +49,8 @@ function identityReply(question: string, name: string) {
 }
 export default function TavernPage() {
     const [scene, setScene] = useState(0);
+    const [place, setPlace] = useState<Place>("原场景");
+    const [debug, setDebug] = useState(false);
     const [question, setQuestion] = useState("");
     const [turns, setTurns] = useState<Turn[]>([]);
     const [pending, setPending] = useState(false);
@@ -73,6 +92,7 @@ export default function TavernPage() {
         positions.current.clear();
         setError("");
         setScene(index);
+        setPlace("原场景");
         setTurns([]);
         setQuestion("");
     }
@@ -89,6 +109,15 @@ export default function TavernPage() {
             catch { setLogStatus("试玩记录保存失败，请检查浏览器存储空间。"); }
         }
         setError("");
+        const move = !draft && card.name === "江灼" ? travel(place, q, card.name) : undefined;
+        if (move) {
+            record({source: "scene", status: "ok", scene_id: scene, action: q, narration: move.text, dialogue: null,
+                state_delta: move.place === place ? {} : {location: move.place, present: false}});
+            setPlace(move.place);
+            setTurns(previous => [...previous, {question: q, reply: "", narration: move.text}]);
+            setQuestion("");
+            return;
+        }
         const identity = draft ? undefined : identityReply(q, card.name);
         if (identity) {
             record({source: "card", status: "ok", reply: identity});
@@ -162,6 +191,7 @@ export default function TavernPage() {
     return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:flex-row">
         <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
+        <label><input type="checkbox" checked={debug} onChange={e => setDebug(e.target.checked)} /> 开发者模式</label>
         <p className="text-sm">试玩对话和模型调试记录保存在此浏览器。<button type="button" onClick={exportLogs}>导出试玩记录</button></p>
         {logStatus && <p role="status">{logStatus}</p>}
         <fieldset disabled={pending}><AuthorOpening onSave={saveOpening} /></fieldset>
@@ -180,11 +210,11 @@ export default function TavernPage() {
                 return <article key={i} className="border-t border-glass-border pt-3">
                     <p className="font-medium">{q}</p>
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
-                    <p className="my-2">{card.name}：{reply}</p>
-                    {fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书匹配 {hits.length} 条</summary>
+                    {reply && <p className="my-2">{card.name}：{reply}</p>}
+                    {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书匹配 {hits.length} 条</summary>
                     {hits.map(entry => <p key={entry.id}>{entry.content}</p>)}
                     <pre className="whitespace-pre-wrap break-words">{JSON.stringify(messages, null, 2)}</pre>
-                    </details>}
+                    </details>)}
                 </article>;
             })}
         </section>
@@ -193,7 +223,7 @@ export default function TavernPage() {
             e.preventDefault();
             void send();
         }}>
-            <input maxLength={1600} disabled={pending} className="min-w-0 flex-1 rounded border border-glass-border bg-surface p-2" aria-label="试玩提问" placeholder="你亲自领教过雪痕客的剑法吗？" value={question} onChange={e => setQuestion(e.target.value)} />
+            <input maxLength={1600} disabled={pending} className="min-w-0 flex-1 rounded border border-glass-border bg-surface p-2" aria-label="试玩提问" placeholder={place === "船上" ? "观察河面，或前往江宁城" : place === "江宁城" ? "查看码头" : "你亲自领教过雪痕客的剑法吗？"} value={question} onChange={e => setQuestion(e.target.value)} />
             <button type="submit" disabled={pending || !question.trim()} className="rounded border border-glass-border px-3 disabled:opacity-50">{pending ? "回复中…" : "发送"}</button>
         </form>
         </div>
