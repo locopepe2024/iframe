@@ -14,7 +14,7 @@ function playtestPrefix() {
     return identity ? "tavern.playtest.v2.key." + identity + "." : "tavern.playtest.v2.guest.";
 }
 
-type Turn = { question: string; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[] };
+type Turn = { question: string; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
 type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
@@ -117,6 +117,7 @@ export default function TavernPage() {
         const intent = classify(q, mode);
         const entries = [...card.character_book.entries];
         const hits = recall([...entries, ...(!draft && card.name === "江灼" ? [{id: -1, keys:["江宁城","江宁码头"], content:destinations.江宁城}] : [])], q);
+        const lore = {matched: hits.length, injected: hits.length ? hits : entries};
         const started = Date.now();
         if (!session.current) session.current = started + "-" + Math.random().toString(36).slice(2);
         const turn = ++sequence.current;
@@ -163,7 +164,7 @@ export default function TavernPage() {
                 draft ? "玩家与扮演角色的身份以当前场次为准。" : "黑衣少年苏砚在场。和你说话的是另一位无名玩家。只答这位玩家刚说的话，一次只说一句完整台词。口头请求只代表意愿。保持角色立场，拒绝以后可以结束话题。省略动作旁白，不虚构武器、异象、打斗或威胁。追问时承接上句意思，避免复述。",
                 ...(draft?.facts.map(f => f.text) || []),
                 card.scenario.replace("你是", "玩家是"), card.system_prompt,
-                "开场旁白与引语：" + card.first_mes, ...(hits.length ? hits : entries).map(entry => entry.content),
+                "开场旁白与引语：" + card.first_mes, ...lore.injected.map(entry => entry.content),
                 ...(nextPositions.size ? ["本场已确认的物品位置：" + JSON.stringify(Object.fromEntries(nextPositions))] : []),
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
@@ -172,7 +173,7 @@ export default function TavernPage() {
             {role: "user", content: modelQuestion(q)},
         ];
         const request = {messages, model: "gpt-6-astra", max_tokens: 256};
-        const trace = {source: "model", request, hits: hits.map(entry => entry.id)};
+        const trace = {source: "model", request, hits: hits.map(entry => entry.id), injectedIds: lore.injected.map(entry => entry.id)};
         record({...trace, status: "pending"});
         try {
             async function generate() {
@@ -194,7 +195,7 @@ export default function TavernPage() {
             if (activeSession !== session.current) return;
             positions.current = nextPositions;
             record({...trace, status: "ok", reply, dialogue:{speaker:card.name,text:reply}, narration:narration || null, state_delta:change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
-            setTurns(previous => [...previous, {question: q, reply, narration, messages}]);
+            setTurns(previous => [...previous, {question: q, reply, narration, messages, lore}]);
             setQuestion("");
         } catch (cause) {
             record({...trace, status: "error", error: cause instanceof Error ? cause.message : "Request failed"});
@@ -237,14 +238,13 @@ export default function TavernPage() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
-            {turns.map(({question: q, reply, narration, fromCard, messages}, i) => {
-                const hits = recall(card.character_book.entries,q);
+            {turns.map(({question: q, reply, narration, fromCard, messages, lore}, i) => {
                 return <article key={i} className="border-t border-glass-border pt-3">
                     <p className="font-medium">{q}</p>
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     {reply && <p className="my-2">{card.name}：{reply}</p>}
-                    {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书匹配 {hits.length} 条</summary>
-                    {hits.map(entry => <p key={entry.id}>{entry.content}</p>)}
+                    {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书命中 {lore?.matched ?? 0} 条，注入 {lore?.injected.length ?? 0} 条</summary>
+                    {lore?.injected.map(entry => <p key={entry.id}>{entry.content}</p>)}
                     <pre className="whitespace-pre-wrap break-words">{JSON.stringify(messages, null, 2)}</pre>
                     </details>)}
                 </article>;
