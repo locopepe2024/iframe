@@ -1052,6 +1052,32 @@ def _agent_chat_models(items):
     return result
 
 
+class TavernMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(max_length=64000)
+
+
+class TavernRequest(BaseModel):
+    messages: list[TavernMessage] = Field(min_length=2, max_length=18)
+
+
+@router.post("/tavern/chat")
+def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context)):
+    from openai import APIError, OpenAI
+    model = "gpt-6-astra"
+    config = get_user_config_store().get_runtime_uniart(ctx)
+    messages = [message.model_dump() for message in body.messages]
+    try:
+        with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=256)
+    except APIError:
+        raise HTTPException(502, "云模型请求失败，请检查当前账号的模型权限后重试") from None
+    if not response.choices or not response.choices[0].message.content:
+        raise HTTPException(502, "云模型返回空回复")
+    return {"reply": response.choices[0].message.content.strip(), "model": response.model,
+            "usage": response.usage.model_dump() if response.usage else None}
+
+
 def asr_available(ctx):
     config = get_user_config_store().get_runtime_uniart(ctx)
     try:

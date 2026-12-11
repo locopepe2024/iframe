@@ -117,6 +117,15 @@ export default function GlobalSidebar({ activeTab, onTabChange }: GlobalSidebarP
             {item.id === "playground" && activeTab === "playground" && !collapsed && <PlaygroundSessionSubnav />}
           </div>
         ))}
+        {!isTauri() && <details>
+          <summary className="cursor-pointer px-3 py-2 text-text-secondary" title="青溪镇酒馆">{collapsed ? "酒馆" : "武林传 · 青溪镇酒馆"}</summary>
+          <div className="flex flex-col gap-1 pl-3 text-sm">
+            <a href="/tavern">主题试玩</a>
+            <a href="/tavern#before">江灼 · 交手前</a>
+            <a href="/tavern#after">江灼 · 交手后</a>
+            <a href="/tavern#scout">玄宸阁探子 · 屋檐密谈</a>
+          </div>
+        </details>}
       </nav>
 
       {/* Settings pinned bottom + version */}
