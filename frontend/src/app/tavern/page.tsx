@@ -138,7 +138,13 @@ export default function TavernPage() {
         window.addEventListener("hashchange", chooseOpening);
         return () => window.removeEventListener("hashchange", chooseOpening);
     }, []);
-    return <main className="mx-auto max-w-2xl space-y-6 p-6">
+    const transcript = useRef<HTMLElement>(null);
+    useEffect(() => {
+        const pane = transcript.current;
+        if (pane) pane.scrollTop = pane.scrollHeight;
+    }, [turns.length]);
+    return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:flex-row">
+        <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
         <p className="text-sm">试玩对话和模型调试记录保存在此浏览器。<button type="button" onClick={exportLogs}>导出试玩记录</button></p>
         {logStatus && <p role="status">{logStatus}</p>}
@@ -149,8 +155,10 @@ export default function TavernPage() {
                 {saved.map((d,i) => <option key={cards.length+i} value={cards.length+i}>{d.source} · {d.name}</option>)}
             </select>
         </label>
-        <p>{card.first_mes}</p>
-        <section aria-live="polite" className="space-y-4">
+        </aside>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
+            <p>{card.first_mes}</p>
             {turns.map(({question: q, reply, fromCard, messages}, i) => {
                 const hits = card.character_book.entries.filter(entry => entry.keys.some(key => q.includes(key)));
                 return <article key={i} className="border-t border-glass-border pt-3">
@@ -164,12 +172,13 @@ export default function TavernPage() {
             })}
         </section>
         {error && <p role="alert">{error}</p>}
-        <form className="flex gap-2" onSubmit={e => {
+        <form className="flex shrink-0 gap-2 border-t border-glass-border p-4" onSubmit={e => {
             e.preventDefault();
             void send();
         }}>
             <input maxLength={1600} disabled={pending} className="min-w-0 flex-1 rounded border border-glass-border bg-surface p-2" aria-label="试玩提问" placeholder="你亲自领教过雪痕客的剑法吗？" value={question} onChange={e => setQuestion(e.target.value)} />
             <button type="submit" disabled={pending || !question.trim()} className="rounded border border-glass-border px-3 disabled:opacity-50">{pending ? "回复中…" : "发送"}</button>
         </form>
+        </div>
     </main>;
 }
