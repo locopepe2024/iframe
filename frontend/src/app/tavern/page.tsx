@@ -6,6 +6,7 @@ import after from "./2-江灼·交手后.json";
 import scout from "./3-玄宸阁探子·屋檐密谈.json";
 import { AuthorOpening, type Opening } from "./AuthorOpening";
 import { API_URL, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
+import { classify, destinations, recall, similarity, type Intent } from "./sceneRules";
 
 const cards = [before.data, after.data, scout.data];
 function playtestPrefix() {
@@ -51,6 +52,9 @@ export default function TavernPage() {
     const [scene, setScene] = useState(0);
     const [place, setPlace] = useState<Place>("原场景");
     const [debug, setDebug] = useState(false);
+    const [mode, setMode] = useState<Intent | "自动">("自动");
+    const [ended, setEnded] = useState(false);
+    const [timeline, setTimeline] = useState<string[]>([]);
     const [question, setQuestion] = useState("");
     const [turns, setTurns] = useState<Turn[]>([]);
     const [pending, setPending] = useState(false);
@@ -78,6 +82,14 @@ export default function TavernPage() {
     const card = draft ? {...before.data, name: draft.name, description: "", personality: "",
         scenario: "在场人物：" + draft.cast + "。玩家身份：" + draft.player,
         first_mes: draft.greeting, character_book: {...before.data.character_book, entries: []}} : cards[scene];
+    const origin = draft?.source || (card.name === "江灼" ? "青溪镇长街" : "屋檐");
+    const cast = draft ? draft.cast.split(/[、，,]/) : card.name === "江灼" ? ["江灼", "苏砚"] : [card.name];
+    const goal = scene === 1 ? "了解江灼对交手的看法，决定是否离开长街" : "与在场人物交谈，决定去留";
+    function snapshot(location: Place) {
+        return {scene_id: draft?.source || card.creator_notes, location: location === "原场景" ? origin : location,
+            npcs: cast.map(name => ({name, location: origin, present_in_scene: location === "原场景"})),
+            scene_text: location === "原场景" ? card.first_mes : destinations[location]};
+    }
     function saveOpening(opening: Opening) {
         const next = [...saved, opening];
         try {
@@ -93,26 +105,38 @@ export default function TavernPage() {
         setError("");
         setScene(index);
         setPlace("原场景");
+        setTimeline([]);
+        setEnded(false);
+        setMode("自动");
         setTurns([]);
         setQuestion("");
     }
     async function send() {
         const q = question.trim();
-        if (!q || pending) return;
+        if (!q || pending || ended) return;
+        const intent = classify(q, mode);
+        const entries = [...card.character_book.entries];
+        const hits = recall([...entries, ...(!draft && card.name === "江灼" ? [{id: -1, keys:["江宁城","江宁码头"], content:destinations.江宁城}] : [])], q);
         const started = Date.now();
         if (!session.current) session.current = started + "-" + Math.random().toString(36).slice(2);
         const turn = ++sequence.current;
         const key = playtestPrefix() + session.current + "." + String(turn).padStart(6, "0");
-        const context = {version: 1, session: session.current, turn, started, scene: draft?.source || card.creator_notes, character: card.name, question};
+        const context = {version: 2, session: session.current, turn, started, scene: snapshot(place), character: card.name, question,
+            action: intent === "动作" ? {actor:"玩家", text:q} : null, narration:null, dialogue:null, state_delta:{},
+            system:{intent, goal, hits:hits.map(e=>e.id), fallback:!hits.length, historyTruncated:turns.length>8}};
         function record(data: Record<string, unknown>) {
             try { localStorage.setItem(key, JSON.stringify({...context, elapsedMs: Date.now() - started, ...data})); }
             catch { setLogStatus("试玩记录保存失败，请检查浏览器存储空间。"); }
         }
         setError("");
-        const move = !draft && card.name === "江灼" ? travel(place, q, card.name) : undefined;
+        const finish = q === "结束本场";
+        const move = finish ? {place, text:"本场已结束。"} : (!draft && card.name === "江灼" && (place !== "原场景" || intent === "动作") ? travel(place, q, card.name) : undefined)
+            || (intent === "观察" ? {place,text:snapshot(place).scene_text} : undefined);
         if (move) {
-            record({source: "scene", status: "ok", scene_id: scene, action: q, narration: move.text, dialogue: null,
-                state_delta: move.place === place ? {} : {location: move.place, present: false}});
+            record({source: "scene", status: "ok", scene:snapshot(move.place), narration: move.text,
+                state_delta: finish ? {exit:"结束本场"} : move.place === place ? {} : {location: move.place, exit:place === "原场景" ? "离场" : "抵达"}});
+            if (finish) setEnded(true);
+            if (finish || move.place !== place) setTimeline(prev=>[...prev,finish ? move.text : snapshot(move.place).scene_text]);
             setPlace(move.place);
             setTurns(previous => [...previous, {question: q, reply: "", narration: move.text}]);
             setQuestion("");
@@ -120,7 +144,7 @@ export default function TavernPage() {
         }
         const identity = draft ? undefined : identityReply(q, card.name);
         if (identity) {
-            record({source: "card", status: "ok", reply: identity});
+            record({source: "card", status: "ok", reply: identity, dialogue:{speaker:card.name,text:identity}});
             setTurns(previous => [...previous, {question: q, reply: identity, fromCard: true}]);
             setQuestion("");
             return;
@@ -132,7 +156,6 @@ export default function TavernPage() {
         const change = action && nextPositions.get(action.item) !== action.location ? action : undefined;
         if (change) nextPositions.set(change.item, change.location);
         const narration = change ? `${change.item}放在了${change.location}。` : undefined;
-        const hits = card.character_book.entries.filter(entry => entry.keys.some(key => q.includes(key)));
         const messages = [
             {role: "system", content: [
                 "你是剧中发言者，用第一人称简短作答。江灼是赤焰女，苏砚是雪痕客，两人身份各异。问姓名时直接报自己的名字。玩家说的「我」就是正在和你说话的玩家，「你」就是你扮演的角色。玩家问你对自己的看法时，直接对眼前的玩家说出你的印象。不得添加设定以外的招式、称号或往事。",
@@ -140,7 +163,7 @@ export default function TavernPage() {
                 draft ? "玩家与扮演角色的身份以当前场次为准。" : "黑衣少年苏砚在场。和你说话的是另一位无名玩家。只答这位玩家刚说的话，一次只说一句完整台词。口头请求只代表意愿。保持角色立场，拒绝以后可以结束话题。省略动作旁白，不虚构武器、异象、打斗或威胁。追问时承接上句意思，避免复述。",
                 ...(draft?.facts.map(f => f.text) || []),
                 card.scenario.replace("你是", "玩家是"), card.system_prompt,
-                "开场旁白与引语：" + card.first_mes, ...hits.map(entry => entry.content),
+                "开场旁白与引语：" + card.first_mes, ...(hits.length ? hits : entries).map(entry => entry.content),
                 ...(nextPositions.size ? ["本场已确认的物品位置：" + JSON.stringify(Object.fromEntries(nextPositions))] : []),
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
@@ -152,18 +175,25 @@ export default function TavernPage() {
         const trace = {source: "model", request, hits: hits.map(entry => entry.id)};
         record({...trace, status: "pending"});
         try {
+            async function generate() {
             const response = await authenticatedFetch(`${API_URL}/agent/tavern/chat`, {
                 method: "POST", headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({messages}),
                 signal: AbortSignal.timeout(90000),
             });
             if (!response.ok) throw new Error("HTTP " + response.status);
-            const result = await response.json();
+            return await response.json();
+            }
+            let result = await generate();
+            if (typeof result.reply === "string" && turns.slice(-3).some(t=>t.reply && similarity(result.reply,t.reply)>0.75)) {
+                messages[0] = {...messages[0],content:messages[0].content+"\n上一候选台词与近期发言重复，请依据本轮问题重新措辞。"};
+                result = await generate();
+            }
             const reply = result.reply?.trim();
             if (!reply) throw new Error("Empty reply");
             if (activeSession !== session.current) return;
             positions.current = nextPositions;
-            record({...trace, status: "ok", reply, narration, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
+            record({...trace, status: "ok", reply, dialogue:{speaker:card.name,text:reply}, narration:narration || null, state_delta:change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
             setTurns(previous => [...previous, {question: q, reply, narration, messages}]);
             setQuestion("");
         } catch (cause) {
@@ -191,6 +221,8 @@ export default function TavernPage() {
     return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:flex-row">
         <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
+        <details><summary>{snapshot(place).location} · 场景时间线</summary><p>{card.first_mes}</p>{timeline.map((text,i)=><p key={i}>{text}</p>)}</details>
+        <p>{ended ? "本场已结束" : goal}</p>
         <label><input type="checkbox" checked={debug} onChange={e => setDebug(e.target.checked)} /> 开发者模式</label>
         <p className="text-sm">试玩对话和模型调试记录保存在此浏览器。<button type="button" onClick={exportLogs}>导出试玩记录</button></p>
         {logStatus && <p role="status">{logStatus}</p>}
@@ -206,7 +238,7 @@ export default function TavernPage() {
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
             {turns.map(({question: q, reply, narration, fromCard, messages}, i) => {
-                const hits = card.character_book.entries.filter(entry => entry.keys.some(key => q.includes(key)));
+                const hits = recall(card.character_book.entries,q);
                 return <article key={i} className="border-t border-glass-border pt-3">
                     <p className="font-medium">{q}</p>
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
@@ -219,6 +251,8 @@ export default function TavernPage() {
             })}
         </section>
         {error && <p role="alert">{error}</p>}
+        <div className="flex flex-wrap items-center gap-2 px-4"><select aria-label="输入模式" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>{["自动","对话","动作","观察"].map(m=><option key={m}>{m}</option>)}</select>
+        {ended ? <button onClick={()=>selectScene(scene)}>重新开始</button> : [place === "船上" ? "前往江宁城" : "观察四周","结束本场"].map(s=><button disabled={pending} key={s} onClick={()=>{setMode("自动");setQuestion(s)}}>{s}</button>)}</div>
         <form className="flex shrink-0 gap-2 border-t border-glass-border p-4" onSubmit={e => {
             e.preventDefault();
             void send();
