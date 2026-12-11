@@ -13,7 +13,12 @@ function playtestPrefix() {
     return identity ? "tavern.playtest.v2.key." + identity + "." : "tavern.playtest.v2.guest.";
 }
 
-type Turn = { question: string; reply: string; fromCard?: boolean; messages?: {role: string; content: string}[] };
+type Turn = { question: string; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[] };
+
+function placement(q: string) {
+    const match = /^我把(?:手里的|手中的)?([\p{Script=Han}]{1,8}?)(?:放到|放在|移到)(桌上|窗边|柜台上|椅子上)[。！!]?$/u.exec(q);
+    return match ? {item: match[1], location: match[2]} : undefined;
+}
 
 function modelQuestion(question: string) {
     return question.replace(/怎么杨(?=[？?！!。\s]*$)/g, "怎么样");
@@ -34,6 +39,7 @@ export default function TavernPage() {
     const [saved, setSaved] = useState<Opening[]>([]);
     const session = useRef("");
     const sequence = useRef(0);
+    const positions = useRef(new Map<string, string>());
     const [logStatus, setLogStatus] = useState("");
     function exportLogs() {
         try {
@@ -64,6 +70,7 @@ export default function TavernPage() {
     function selectScene(index: number) {
         session.current = "";
         sequence.current = 0;
+        positions.current.clear();
         setError("");
         setScene(index);
         setTurns([]);
@@ -90,6 +97,12 @@ export default function TavernPage() {
             return;
         }
         setPending(true);
+        const activeSession = session.current;
+        const nextPositions = new Map(positions.current);
+        const action = placement(q);
+        const change = action && nextPositions.get(action.item) !== action.location ? action : undefined;
+        if (change) nextPositions.set(change.item, change.location);
+        const narration = change ? `${change.item}放在了${change.location}。` : undefined;
         const hits = card.character_book.entries.filter(entry => entry.keys.some(key => q.includes(key)));
         const messages = [
             {role: "system", content: [
@@ -99,6 +112,7 @@ export default function TavernPage() {
                 ...(draft?.facts.map(f => f.text) || []),
                 card.scenario.replace("你是", "玩家是"), card.system_prompt,
                 "开场旁白与引语：" + card.first_mes, ...hits.map(entry => entry.content),
+                ...(nextPositions.size ? ["本场已确认的物品位置：" + JSON.stringify(Object.fromEntries(nextPositions))] : []),
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
             ].join("\n")},
@@ -118,8 +132,10 @@ export default function TavernPage() {
             const result = await response.json();
             const reply = result.reply?.trim();
             if (!reply) throw new Error("Empty reply");
-            record({...trace, status: "ok", reply, model: result.model, usage: result.usage});
-            setTurns(previous => [...previous, {question: q, reply, messages}]);
+            if (activeSession !== session.current) return;
+            positions.current = nextPositions;
+            record({...trace, status: "ok", reply, narration, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
+            setTurns(previous => [...previous, {question: q, reply, narration, messages}]);
             setQuestion("");
         } catch (cause) {
             record({...trace, status: "error", error: cause instanceof Error ? cause.message : "Request failed"});
@@ -159,10 +175,11 @@ export default function TavernPage() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
-            {turns.map(({question: q, reply, fromCard, messages}, i) => {
+            {turns.map(({question: q, reply, narration, fromCard, messages}, i) => {
                 const hits = card.character_book.entries.filter(entry => entry.keys.some(key => q.includes(key)));
                 return <article key={i} className="border-t border-glass-border pt-3">
                     <p className="font-medium">{q}</p>
+                    {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     <p className="my-2">{card.name}：{reply}</p>
                     {fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书匹配 {hits.length} 条</summary>
                     {hits.map(entry => <p key={entry.id}>{entry.content}</p>)}
