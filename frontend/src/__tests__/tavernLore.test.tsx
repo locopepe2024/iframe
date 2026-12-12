@@ -11,6 +11,25 @@ vi.mock("@/lib/api", () => ({ API_URL: "", authenticatedFetch: send, getApiKeyId
 
 afterEach(() => { cleanup(); localStorage.clear(); send.mockReset(); });
 
+it("keeps both NPCs on the street after the player boards", () => {
+    window.location.hash = "after";
+    render(<TavernPage />);
+    for (const question of ["我登船了", "你是谁？", "前往江宁城"]) {
+        fireEvent.change(screen.getByLabelText("试玩提问"), { target: { value: question } });
+        fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    }
+    const records = Object.keys(localStorage).filter(key => key.startsWith("tavern.playtest."))
+        .sort().map(key => JSON.parse(localStorage.getItem(key)!));
+    expect(records.map(r => r.scene.player.location)).toEqual(["船上", "船上", "江宁城"]);
+    for (const row of records) {
+        expect(row.dialogue).toBeNull();
+        expect(row.scene.npcs).toEqual(["江灼", "苏砚"].map(name => ({
+            name, location: "青溪镇长街", present_in_scene: false, contact_state: "已离开",
+        })));
+    }
+    expect(send).not.toHaveBeenCalled();
+});
+
 it.each([
     { q: "江少侠怎么看？", matched: [2], injected: [2] },
     { q: "江宁城在哪里？", matched: [-1], injected: [-1] },

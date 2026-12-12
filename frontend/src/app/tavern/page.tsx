@@ -86,8 +86,10 @@ export default function TavernPage() {
     const cast = draft ? draft.cast.split(/[、，,]/) : card.name === "江灼" ? ["江灼", "苏砚"] : [card.name];
     const goal = scene === 1 ? "了解江灼对交手的看法，决定是否离开长街" : "与在场人物交谈，决定去留";
     function snapshot(location: Place) {
-        return {scene_id: draft?.source || card.creator_notes, location: location === "原场景" ? origin : location,
-            npcs: cast.map(name => ({name, location: origin, present_in_scene: location === "原场景"})),
+        const playerLocation = location === "原场景" ? origin : location;
+        return {scene_id: draft?.source || card.creator_notes, location: playerLocation, player: {location: playerLocation},
+            npcs: cast.map(name => ({name, location: origin, present_in_scene: origin === playerLocation,
+                contact_state: origin === playerLocation ? "在场" : "已离开"})),
             scene_text: location === "原场景" ? card.first_mes : destinations[location]};
     }
     function saveOpening(opening: Opening) {
