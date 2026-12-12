@@ -1,6 +1,7 @@
 export type Intent = "对话" | "动作" | "观察";
 export function classify(input: string, mode: Intent | "自动"): Intent {
     if (mode !== "自动") return mode;
+    if (/[?？]|(?:吗|么)[。！!]*$/.test(input) || /^(?:我)?(?:想|打算|准备|希望)/.test(input)) return "对话";
     if (/^(?:我)?(?:查看|观察|看看|环顾|打量)/.test(input)) return "观察";
     if (/^(?:我)?(?:想|打算|要|已|已经)?(?:离开|登船|前往|来到|抵达|到达|去|追问|拔剑|把|结束本场|收剑)/.test(input)) return "动作";
     return "对话";

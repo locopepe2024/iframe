@@ -19,7 +19,7 @@ type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
     const action = input.replace(/[。！!]$/, "").replace(/^我(?:已(?:经)?)?/, "");
-    if (/^(?:离开(?:江灼|苏砚|青溪镇)[，、\s]*)?登船(?:而走|离开)?$/.test(action)) {
+    if (/^(?:离开(?:江灼|苏砚|青溪镇)[，、\s]*)?登船(?:而走|离开)?了?$/.test(action)) {
         return place === "原场景"
             ? {place: "船上" as const, text: "船已离岸，原先的长街渐渐远去。你可以观察河面，也可以前往江宁城。"}
             : {place, text: "此处无法再次登船。"};
