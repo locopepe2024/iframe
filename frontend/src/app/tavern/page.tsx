@@ -90,7 +90,7 @@ export default function TavernPage() {
         return {scene_id: draft?.source || card.creator_notes, location: playerLocation, player: {location: playerLocation},
             npcs: cast.map(name => ({name, location: origin, present_in_scene: origin === playerLocation,
                 contact_state: origin === playerLocation ? "在场" : "已离开"})),
-            scene_text: location === "原场景" ? card.first_mes : destinations[location]};
+            scene_text: location === "原场景" ? card.scenario.replace("你是", "玩家是") : destinations[location]};
     }
     function saveOpening(opening: Opening) {
         const next = [...saved, opening];
@@ -116,7 +116,10 @@ export default function TavernPage() {
     async function send() {
         const q = question.trim();
         if (!q || pending || ended) return;
-        const intent = classify(q, mode);
+        const asksLocation = /^(?:这是哪里|这是哪儿|这里是哪里|我们在哪[里儿]|我在哪[里儿])[？?。！!]*$/.test(q);
+        const refusedContact = place === "原场景" && turns.some(t => /别碰我|不要碰我|不许碰我/.test(t.reply))
+            && /^(?:我)?(?:顺势|伸手)?(?:抓住|抓|摸|亲|吻)(?:了)?你/.test(q) && !/[？?吗么]/.test(q);
+        const intent = asksLocation ? "观察" : refusedContact ? "动作" : classify(q, mode);
         const entries = [...card.character_book.entries];
         const hits = recall([...entries, ...(!draft && card.name === "江灼" ? [{id: -1, keys:["江宁城","江宁码头"], content:destinations.江宁城}] : [])], q);
         const lore = {matched: hits.length, injected: hits.length ? hits : entries};
@@ -133,7 +136,9 @@ export default function TavernPage() {
         }
         setError("");
         const finish = q === "结束本场";
-        const move = finish ? {place, text:"本场已结束。"} : (!draft && card.name === "江灼" && (place !== "原场景" || intent === "动作") ? travel(place, q, card.name) : undefined)
+        const move = asksLocation ? {place, text:`你现在的位置是${snapshot(place).location}。`} :
+            refusedContact ? {place, text:`${card.name}避开了，你没有碰到她。`} :
+            finish ? {place, text:"本场已结束。"} : (!draft && card.name === "江灼" && (place !== "原场景" || intent === "动作") ? travel(place, q, card.name) : undefined)
             || (intent === "观察" ? {place,text:snapshot(place).scene_text} : undefined);
         if (move) {
             record({source: "scene", status: "ok", scene:snapshot(move.place), narration: move.text,
@@ -171,7 +176,7 @@ export default function TavernPage() {
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
             ].join("\n")},
-            ...turns.slice(-8).flatMap(turn => [{role: "user", content: modelQuestion(turn.question)}, {role: "assistant", content: turn.reply}]),
+            ...turns.slice(-8).flatMap(turn => [{role: "user", content: modelQuestion(turn.question)}, {role: "assistant", content: turn.reply || "旁白：" + turn.narration}]),
             {role: "user", content: modelQuestion(q)},
         ];
         const request = {messages, model: "gpt-6-astra", max_tokens: 256};

@@ -11,6 +11,25 @@ vi.mock("@/lib/api", () => ({ API_URL: "", authenticatedFetch: send, getApiKeyId
 
 afterEach(() => { cleanup(); localStorage.clear(); send.mockReset(); });
 
+it("adjudicates contact after refusal and answers location from scene state", async () => {
+    window.history.replaceState(null, "", "#after");
+    send.mockResolvedValue({ok:true, json:async () => ({reply:"放尊重点，别碰我。", model:"test"})});
+    render(<TavernPage />);
+    const submit = (question: string) => {
+        fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
+        fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    };
+    submit("摸你脸");
+    await screen.findByText("江灼：放尊重点，别碰我。");
+    submit("我顺势抓住你的手，吻了一下");
+    submit("这是哪里");
+    const rows = Object.keys(localStorage).filter(k => k.startsWith("tavern.playtest.")).sort()
+        .map(k => JSON.parse(localStorage.getItem(k)!));
+    expect(rows[1]).toMatchObject({dialogue:null, narration:"江灼避开了，你没有碰到她。", state_delta:{}});
+    expect(rows[2]).toMatchObject({dialogue:null, narration:"你现在的位置是青溪镇长街。", system:{intent:"观察"}});
+    expect(send).toHaveBeenCalledTimes(1);
+});
+
 it("keeps both NPCs on the street after the player boards", () => {
     window.location.hash = "after";
     render(<TavernPage />);
