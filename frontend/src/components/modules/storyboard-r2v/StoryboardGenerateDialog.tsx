@@ -89,7 +89,7 @@ export default function StoryboardGenerateDialog({
 
     const allPass = checks.every((c) => c.pass);
 
-    const workflowReady = planState !== "loading" && planState !== "error" && (mode === "plan" ? planState === "ready" : skills.canRun);
+    const workflowReady = planState !== "loading" && planState !== "error" && (mode === "plan" ? planState === "ready" || planState === "stale" : skills.canRun);
     const handleConfirm = () => {
         if (!allPass || !workflowReady) return;
         onClose();
@@ -144,7 +144,7 @@ export default function StoryboardGenerateDialog({
                                 </div>
                                 {planState === "loading" && <p role="status" className="text-xs text-text-muted">正在检查导演计划…</p>}
                                 {planState === "error" && <p role="alert" className="text-xs text-accent">导演计划加载失败 <button onClick={() => setRetry(n => n + 1)} className="underline">重试</button></p>}
-                                {mode === "plan" && planState === "stale" && <p role="alert" className="text-xs text-accent">导演计划已过期，请先重新确认。</p>}
+                                {mode === "plan" && planState === "stale" && <p role="status" className="text-xs text-text-muted">剧本或导演解读已更新，将按已确认的拍摄计划生成分镜。</p>}
                                 {mode === "script" && <DirectorSkillsSelector state={skills} />}
                             </section>
                             {/* Pre-flight checks */}

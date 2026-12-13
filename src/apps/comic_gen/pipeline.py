@@ -4221,8 +4221,6 @@ class ComicGenPipeline(StudioOwnerMixin):
                 context, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
             ).encode()).hexdigest()
         if resolved == "plan" and script.director_shooting_plan_revisions:
-            revision = script.director_shooting_plan_revisions[-1]
-            self._validate_director_shooting_plan(script, revision.plan)
             context = self.project_episode_visual_context(script_id)
             lineage.shooting_plan_revision = context.shooting_plan_revision
             lineage.shooting_plan_hash = context.shooting_plan_hash
@@ -4860,16 +4858,6 @@ class ComicGenPipeline(StudioOwnerMixin):
         story_map = self._effective_shooting_story_map(script, profile)
         if story_map is None:
             raise ValueError("Adopt a Director interpretation with at least one timeline or event before generating a shooting plan")
-        if story_map.get("source_revision") != script.source_revision:
-            raise ValueError("The confirmed story map is stale; re-confirm Director interpretation first")
-        current_source_id = self.source_revision_id(script, script.source_revision)
-        if story_map.get("source_revision_id") in ("", "__pending__", None):
-            # Older confirmations and drafts may carry an unbound editor marker.
-            # Bind it lazily to the current script source so the Director apply
-            # action remains the only user-facing confirmation step.
-            story_map["source_revision_id"] = current_source_id
-        elif story_map.get("source_revision_id") != current_source_id:
-            raise ValueError("The confirmed story map source content is stale; re-confirm Director interpretation first")
         style = self.storyboard_visual_style(script)
         style_hash = hashlib.sha256(json.dumps(
             style, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -5497,7 +5485,7 @@ class ComicGenPipeline(StudioOwnerMixin):
             if snapshot is None:
                 raise ValueError("Shooting-plan revision not found")
             restored = self.normalize_director_shooting_plan_lighting(
-                self._validate_director_shooting_plan(script, snapshot.plan)
+                self._validate_director_shooting_plan_structure(script, snapshot.plan.model_copy(deep=True))
             )
             script.director_shooting_plan_draft = restored.model_copy(deep=True)
             script.director_shooting_plan_draft_revision += 1
