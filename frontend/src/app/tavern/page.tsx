@@ -50,6 +50,14 @@ function identityReply(question: string, name: string) {
 }
 export default function TavernPage() {
     const [scene, setScene] = useState(0);
+    const [party,setParty]=useState<{player:string;companion:string}|null>(null);
+    useEffect(()=>{
+        if(new URLSearchParams(location.search).get("party")!=="1") return;
+        try {
+            const data=JSON.parse(sessionStorage.getItem("story.active."+(getApiKeyIdentity() || "guest")) || "null");
+            if(typeof data?.player==="string" && typeof data?.companion==="string") setParty(data);
+        } catch {}
+    },[]);
     const [place, setPlace] = useState<Place>("原场景");
     const [debug, setDebug] = useState(false);
     const [mode, setMode] = useState<Intent | "自动">("自动");
@@ -87,7 +95,7 @@ export default function TavernPage() {
     const goal = scene === 1 ? "了解江灼对交手的看法，决定是否离开长街" : "与在场人物交谈，决定去留";
     function snapshot(location: Place) {
         const playerLocation = location === "原场景" ? origin : location;
-        return {scene_id: draft?.source || card.creator_notes, location: playerLocation, player: {location: playerLocation},
+        return {scene_id: draft?.source || card.creator_notes, location: playerLocation, player: {location: playerLocation, identity:party?.player || draft?.player}, companion:party?.companion ? {name:party.companion,location:playerLocation}:null,
             npcs: cast.map(name => ({name, location: origin, present_in_scene: origin === playerLocation,
                 contact_state: origin === playerLocation ? "在场" : "已离开"})),
             scene_text: location === "原场景" ? card.scenario.replace("你是", "玩家是") : destinations[location]};
@@ -152,7 +160,7 @@ export default function TavernPage() {
             setQuestion("");
             return;
         }
-        const identity = draft ? undefined : identityReply(q, card.name);
+        const identity = party && /^(那)?我是谁[？?。]*$/.test(q) ? "你是"+party.player+"。" : draft ? undefined : identityReply(q, card.name);
         if (identity) {
             record({source: "card", status: "ok", reply: identity, dialogue:{speaker:card.name,text:identity}});
             setTurns(previous => [...previous, {question: q, reply: identity, fromCard: true}]);
@@ -174,6 +182,7 @@ export default function TavernPage() {
                 ...(draft?.facts.map(f => f.text) || []),
                 card.scenario.replace("你是", "玩家是"), card.system_prompt,
                 "开场旁白与引语：" + card.first_mes, ...lore.injected.map(entry => entry.content),
+                ...(party ? ["本次试玩的玩家身份与同行设置："+JSON.stringify(party)+"。玩家身份以此为准；同行者与玩家同处一地。"] : []),
                 ...(nextPositions.size ? ["本场已确认的物品位置：" + JSON.stringify(Object.fromEntries(nextPositions))] : []),
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
@@ -233,6 +242,7 @@ export default function TavernPage() {
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
         <details><summary>{snapshot(place).location} · 场景时间线</summary><p>{card.first_mes}</p>{timeline.map((text,i)=><p key={i}>{text}</p>)}</details>
         <p>{ended ? "本场已结束" : goal}</p>
+        {party && <p>我：{party.player} · 同行：{party.companion || "无"}</p>}
         <label><input type="checkbox" checked={debug} onChange={e => setDebug(e.target.checked)} /> 开发者模式</label>
         <p className="text-sm">试玩对话和模型调试记录保存在此浏览器。<button type="button" onClick={exportLogs}>导出试玩记录</button></p>
         {logStatus && <p role="status">{logStatus}</p>}
