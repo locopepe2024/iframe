@@ -26,9 +26,12 @@ export function AuthorOpening({ onSave }: { onSave: (draft: Opening) => void }) 
         api.getSeriesEpisodes(series).then(items => {
             if (!active) return;
             const ep = items.find((item:{id:string}) => item.id === episode);
-            setSource(ep?.title || "");
-            setExcerpt(ep?.originalText || "");
-            setImportStatus(ep?.originalText ? "" : "未取得本集原文，可手动填写。");
+            const sceneId=params.get("storyScene");
+            const scene=ep?.scenes?.find((s:{id:string})=>s.id===sceneId);
+            const text=sceneId ? scene?.description : ep?.originalText;
+            setSource([ep?.title,scene?.name].filter(Boolean).join(" · "));
+            setExcerpt(text || "");
+            setImportStatus(text ? "" : "未取得场次原文，可手动填写。");
         }).catch(() => {if(active) setImportStatus("读取本集失败，可返回互动故事重试。");});
         return () => {active=false;};
     }, []);

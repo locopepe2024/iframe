@@ -49,6 +49,13 @@ function identityReply(question: string, name: string) {
     if (subject === "黑衣少年") return "他叫苏砚，江湖人称雪痕客。";
 }
 export default function TavernPage() {
+    const [directory,setDirectory]=useState("/interactive-story");
+    useEffect(()=>{
+        const params=new URLSearchParams(location.search);
+        const book=params.get("book") || params.get("storySeries");
+        const chapter=params.get("chapter") || params.get("storyEpisode");
+        if(book && chapter) setDirectory("/interactive-story?"+new URLSearchParams({book,chapter}));
+    },[]);
     const [scene, setScene] = useState(0);
     const [party,setParty]=useState<{player:string;companion:string}|null>(null);
     useEffect(()=>{
@@ -240,6 +247,7 @@ export default function TavernPage() {
     return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:flex-row">
         <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
+        <a href={directory}>返回故事目录</a>
         <details><summary>{snapshot(place).location} · 场景时间线</summary><p>{card.first_mes}</p>{timeline.map((text,i)=><p key={i}>{text}</p>)}</details>
         <p>{ended ? "本场已结束" : goal}</p>
         {party && <p>我：{party.player} · 同行：{party.companion || "无"}</p>}

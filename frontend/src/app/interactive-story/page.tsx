@@ -4,11 +4,24 @@ import { api, getApiKeyIdentity } from "@/lib/api";
 import { BookOpen, MapPin, UserRound, Users } from "lucide-react";
 
 type Series = {id:string; title:string};
-type Episode = {id:string; title:string; episode_number?:number; originalText?:string};
+type Episode = {id:string; title:string; episode_number?:number; scenes?:{id:string;name:string;description?:string}[]};
 
 export default function InteractiveStory() {
     const [series,setSeries] = useState<Series[]>([]);
     const [selected,setSelected] = useState("");
+    const [chapter,setChapter] = useState("");
+    const [menu,setMenu] = useState(false);
+    function route(book="",ep="") {
+        const params=new URLSearchParams();
+        if(book) params.set("book",book);
+        if(ep) params.set("chapter",ep);
+        return "/interactive-story"+(params.size?"?"+params:"");
+    }
+    useEffect(()=>{
+        const params=new URLSearchParams(location.search);
+        setSelected(params.get("book") || "");
+        setChapter(params.get("chapter") || "");
+    },[]);
     const [episodes,setEpisodes] = useState<Episode[]>([]);
     const [status,setStatus] = useState("读取系列中…");
     const [opening,setOpening] = useState("after");
@@ -29,20 +42,19 @@ export default function InteractiveStory() {
             localStorage.setItem("story.party."+ (getApiKeyIdentity() || "guest"),JSON.stringify(party));
             sessionStorage.setItem("story.active."+ (getApiKeyIdentity() || "guest"),JSON.stringify(party));
         } catch {setStatus("无法保存本次角色设置。");return;}
-        window.location.assign("/tavern?party=1#"+opening);
+        window.location.assign("/tavern?party=1&book=wulin&chapter="+encodeURIComponent(chapter)+"#"+currentOpening);
     }
     useEffect(() => {
         let active = true;
         api.listSeries().then((items:Series[]) => {
             if (!active) return;
             setSeries(items);
-            setSelected(items[0]?.id || "");
             setStatus(items.length ? "" : "当前工作区没有系列。");
         }).catch(() => {if (active) setStatus("无法读取系列，请从已登录的工作区进入。");});
         return () => {active=false;};
     }, []);
     useEffect(() => {
-        if (!selected) return;
+        if (!selected || selected==="wulin") return;
         let active=true;
         setStatus("读取集列表中…");
         api.getSeriesEpisodes(selected).then((items:Episode[]) => {
@@ -52,21 +64,31 @@ export default function InteractiveStory() {
         }).catch(() => {if(active) setStatus("集列表读取失败。");});
         return () => {active=false;};
     }, [selected]);
-    return <main className="mx-auto h-[100dvh] max-w-3xl space-y-5 overflow-auto p-5">
-        <a href="/">返回 Garage</a><h1 className="text-2xl font-semibold">互动故事</h1>
-        <h2>我的故事</h2><div className="grid gap-3 sm:grid-cols-2">{series.map(s=><button key={s.id} className={tile} aria-pressed={s.id===selected} onClick={()=>{if(selected!==s.id){setEpisodes([]);setSelected(s.id);}}}><BookOpen size={20}/>{s.title}</button>)}</div>
+    const books=[{id:"wulin",title:"武林传"},...series];
+    const chapters:Episode[]=selected==="wulin"?[{id:"street",title:"长街交锋"},{id:"roof",title:"屋檐密谈"}]:episodes;
+    const episode=chapters.find(ep=>ep.id===chapter);
+    const book=books.find(b=>b.id===selected);
+    const currentOpening=chapter==="roof"?"scout":opening;
+    return <main className="flex h-[100dvh] flex-col overflow-hidden md:flex-row">
+        <button className="border-b p-3 text-left md:hidden" aria-expanded={menu} onClick={()=>setMenu(!menu)}>故事目录</button>
+        <aside className={(menu?"block ":"hidden ")+"max-h-[45dvh] overflow-auto border-r border-glass-border bg-surface p-4 md:block md:max-h-full md:w-60 md:shrink-0"}>
+            <a href="/">返回 Garage</a><nav className="mt-6 grid gap-3" aria-label="故事目录"><a href={route()}>全部故事</a>
+            {books.map(b=><div key={b.id}><a href={route(b.id)}>{b.title}</a>{b.id===selected&&chapters.map(ep=><a key={ep.id} className="block py-1 pl-4 text-sm" href={route(b.id,ep.id)}>{ep.title}</a>)}</div>)}</nav>
+        </aside>
+        <div className="min-w-0 flex-1 space-y-5 overflow-y-auto p-5 md:p-8">
+        <nav aria-label="当前位置"><a href={route()}>互动故事</a>{book && <> / <a href={route(book.id)}>{book.title}</a></>}{episode && " / "+episode.title}</nav>
+        <h1 className="text-2xl font-semibold">{episode?.title || book?.title || "我的故事"}</h1>
+        {!selected && <div className="grid gap-3 sm:grid-cols-2">{books.map(s=><a key={s.id} className={tile} href={route(s.id)}><BookOpen size={20}/>{s.title}</a>)}</div>}
         {status && <p role="status">{status}</p>}
-        {episodes.map(ep=><article className="flex flex-wrap items-center justify-between gap-2 border-t py-3" key={ep.id}>
-            <span>第 {ep.episode_number || "?"} 集 · {ep.title}</span>
-            <a href={"/tavern?"+new URLSearchParams({storySeries:selected,storyEpisode:ep.id}).toString()}>从本集创建开场</a>
-        </article>)}
-        <h2 className="text-xl">武林传 · 青溪镇酒馆</h2>
-        <div className="grid gap-3 sm:grid-cols-3">{scenes.map(([id,title])=><button key={id} className={tile} aria-pressed={opening===id} onClick={()=>setOpening(id)}><MapPin size={18}/>{title}</button>)}</div>
+        {selected && !chapter && <div className="grid gap-3 sm:grid-cols-2">{chapters.map(ep=><a className={tile} key={ep.id} href={route(selected,ep.id)}>{ep.episode_number ? "第 "+ep.episode_number+" 集 · " : ""}{ep.title}</a>)}</div>}
+        {episode && selected!=="wulin" && <div className="grid gap-3 sm:grid-cols-2">{episode.scenes?.map(s=><a key={s.id} className={tile} href={"/tavern?"+new URLSearchParams({storySeries:selected,storyEpisode:chapter,storyScene:s.id})}><MapPin size={18}/>{s.name}</a>)}<a className={tile} href={"/tavern?"+new URLSearchParams({storySeries:selected,storyEpisode:chapter})}>从本集原文创建开场</a></div>}
+        {episode && selected==="wulin" && <>
+        <div className="grid gap-3 sm:grid-cols-3">{scenes.filter(([id])=>chapter==="roof"?id==="scout":id!=="scout").map(([id,title])=><button key={id} className={tile} aria-pressed={currentOpening===id} onClick={()=>setOpening(id)}><MapPin size={18}/>{title}</button>)}</div>
         <div className="grid gap-3 sm:grid-cols-2">
         <label className={tile}><UserRound size={20}/>我的角色<input className="mt-2 w-full bg-transparent" maxLength={40} value={player} onChange={e=>setPlayer(e.target.value)}/></label>
         <label className={tile}><Users size={20}/>虚拟伴侣<input className="mt-2 w-full bg-transparent" maxLength={40} placeholder="独自进入，或填写同行者姓名" value={companion} onChange={e=>setCompanion(e.target.value)}/></label>
         </div>
-        <p>我：{player} · 同行：{companion.trim() || "无"} · 在场：{opening==="scout"?"玄宸阁探子":"江灼、苏砚"}</p>
+        <p>我：{player} · 同行：{companion.trim() || "无"} · 在场：{currentOpening==="scout"?"玄宸阁探子":"江灼、苏砚"}</p>
         <button className="rounded-lg bg-primary px-4 py-2" disabled={!player.trim()} onClick={play}>开始试玩</button>
-    </main>;
+        </>}</div></main>;
 }
