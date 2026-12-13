@@ -6,8 +6,23 @@ import TavernPage from "../app/tavern/page";
 import after from "../app/tavern/2-江灼·交手后.json";
 import { destinations } from "../app/tavern/sceneRules";
 
-const { send } = vi.hoisted(() => ({ send: vi.fn() }));
-vi.mock("@/lib/api", () => ({ API_URL: "", authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
+const { send, preview } = vi.hoisted(() => ({ send: vi.fn(), preview: vi.fn() }));
+vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview}, authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
+
+it("reads the performed line with Jiang Zhuo's voice and skips scene observations", async () => {
+    window.history.replaceState(null, "", "#after");
+    send.mockResolvedValue({ok:true,json:async()=>({reply:JSON.stringify({line:"退开。",emotion:"愤怒"})})});
+    preview.mockResolvedValue({url:"/studio/media/test.mp3"});
+    render(<TavernPage />);
+    fireEvent.click(screen.getByLabelText("朗读江灼对白"));
+    for (const question of ["你怎么看？", "这是哪里"]) {
+        fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
+        fireEvent.click(screen.getByRole("button", {name:"发送"}));
+        if (question === "你怎么看？") await screen.findByText("江灼：退开。");
+    }
+    expect(preview).toHaveBeenCalledExactlyOnceWith({text:"退开。",instructions:"愤怒",voice_id:"uniart:speech-2.8-turbo:female-yujie-jingpin"});
+    expect(screen.queryByLabelText("江灼对白")).toBeNull();
+});
 
 afterEach(() => { cleanup(); localStorage.clear(); send.mockReset(); });
 
