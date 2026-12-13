@@ -24,7 +24,7 @@ export default function InteractiveStory() {
     },[]);
     const [episodes,setEpisodes] = useState<Episode[]>([]);
     const [status,setStatus] = useState("读取系列中…");
-    const [opening,setOpening] = useState("after");
+    const [opening,setOpening] = useState("before");
     const [player,setPlayer] = useState("街边见证人");
     const [companion,setCompanion] = useState("");
     const tile = "rounded-lg border border-glass-border bg-surface p-4 text-left aria-pressed:border-primary focus-visible:outline-primary";

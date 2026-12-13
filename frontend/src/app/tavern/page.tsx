@@ -241,7 +241,15 @@ export default function TavernPage() {
                 body: JSON.stringify({messages}),
                 signal: AbortSignal.timeout(90000),
             });
-            if (!response.ok) throw new Error("HTTP " + response.status);
+            if (!response.ok) {
+                if (response.status === 409) {
+                    const body = await response.json().catch(() => null);
+                    if (body?.detail === "UniArt API key is not configured for this user") {
+                        throw new Error("HTTP 409: uniart_key_missing");
+                    }
+                }
+                throw new Error("HTTP " + response.status);
+            }
             const data = await response.json();
             return wantsVoice || decideExit ? {...data,...parsePerformance(data.reply)} : {...data,leave:false};
             }
@@ -269,7 +277,15 @@ export default function TavernPage() {
             setQuestion("");
         } catch (cause) {
             record({...trace, status: "error", error: cause instanceof Error ? cause.message : "Request failed"});
-            setError("模型暂未返回回复，请重试。");
+            if (activeSession !== session.current) return;
+            const reason = cause instanceof Error ? cause.message : "";
+            if (reason === "HTTP 409: uniart_key_missing") {
+                setError(getApiKeyIdentity() ? "当前工作区未配置 UniArt API Key，请在 iFrame 设置中配置后重试。" : "请先在 iFrame 登录并配置 UniArt API Key，再继续对话。");
+            } else if (reason === "HTTP 401") {
+                setError("登录已失效，请重新登录 iFrame 后重试。");
+            } else {
+                setError("模型暂未返回回复，请重试。");
+            }
         } finally {
             setPending(false);
         }

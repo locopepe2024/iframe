@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TavernPage from "../app/tavern/page";
+import InteractiveStory from "../app/interactive-story/page";
 import after from "../app/tavern/2-江灼·交手后.json";
 import { destinations } from "../app/tavern/sceneRules";
 
@@ -78,7 +79,35 @@ it("keeps one session across the duel, refusal, departure and next opening",asyn
     expect(rows.map(row=>row.turn)).toEqual([1,2,3,4]);
     expect(rows[2]).toMatchObject({dialogue:{speaker:"江灼"},action:{actor:"江灼"},narration:expect.stringContaining("离开"),state_delta:{exit:"江灼"},scene:{npcs:[{present_in_scene:false},{present_in_scene:true}]}});
 });
-vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview}, authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
+vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[]}, authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
+
+it("defaults to the first meeting while allowing the post-duel opening", async()=>{
+    window.history.replaceState(null,"","/interactive-story?book=wulin&chapter=street");
+    render(<InteractiveStory/>);
+    const first = await screen.findByRole("button",{name:"长街初遇"});
+    expect(first).toHaveAttribute("aria-pressed","true");
+    const afterDuel = screen.getByRole("button",{name:"长街收剑"});
+    fireEvent.click(afterDuel);
+    expect(afterDuel).toHaveAttribute("aria-pressed","true");
+    expect(first).toHaveAttribute("aria-pressed","false");
+});
+
+it.each([
+    [409,"UniArt API key is not configured for this user","当前工作区未配置"],
+    [409,"other conflict","模型暂未返回回复"],
+    [401,"expired","登录已失效"],
+] as const)("keeps input available after %s %s",async(status, detail, expected)=>{
+    window.history.replaceState(null,"","/tavern#before");
+    send.mockResolvedValueOnce({ok:false,status,json:async()=>({detail})});
+    render(<TavernPage/>);
+    submit("你怎么看他？");
+    expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    expect(screen.getByLabelText("试玩提问")).toHaveValue("你怎么看他？");
+    expect(screen.getByRole("button",{name:"发送"})).toBeEnabled();
+    expect(records()[0].status).toBe("error");
+    submit("观察四周");
+    expect(screen.queryByRole("alert")).toBeNull();
+});
 
 it("reads the performed line with Jiang Zhuo's voice and skips scene observations", async () => {
     window.history.replaceState(null, "", "#after");
