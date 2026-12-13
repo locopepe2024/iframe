@@ -117,6 +117,7 @@ export default function GlobalSidebar({ activeTab, onTabChange }: GlobalSidebarP
             {item.id === "playground" && activeTab === "playground" && !collapsed && <PlaygroundSessionSubnav />}
           </div>
         ))}
+        {!isTauri() && <a href="/interactive-story" title="互动故事" className="rounded-lg px-3 py-2 text-text-secondary hover:bg-hover-bg">{collapsed ? "故事" : "互动故事"}</a>}
         {!isTauri() && <details>
           <summary className="cursor-pointer px-3 py-2 text-text-secondary" title="青溪镇酒馆">{collapsed ? "酒馆" : "武林传 · 青溪镇酒馆"}</summary>
           <div className="flex flex-col gap-1 pl-3 text-sm">
