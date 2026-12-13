@@ -7519,11 +7519,12 @@ def get_director_profile_draft(
         projected = normalize_director_profile_draft(draft.model_dump(exclude={
             "revision", "content_hash", "confirmed_at",
         }))
-        pipeline._bind_director_story_map(
-            script,
-            pipeline.director_source_assets(script),
-            projected,
-        )
+        if draft_source_revision in (None, script.source_revision):
+            pipeline._bind_director_story_map(
+                script,
+                pipeline.director_source_assets(script),
+                projected,
+            )
         draft_payload = projected
     else:
         draft_payload = None

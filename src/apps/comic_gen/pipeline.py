@@ -6728,9 +6728,9 @@ class ComicGenPipeline(StudioOwnerMixin):
                                 continue
                             features = source.get("features")
                             if isinstance(features, dict):
-                                selected = {key: short(features.get(key)) for key in keys if short(features.get(key))}
-                                if selected:
-                                    compact[section] = selected
+                                feature_values = {key: short(features.get(key)) for key in keys if short(features.get(key))}
+                                if feature_values:
+                                    compact[section] = feature_values
                             elif short(source.get("visual_notes"), 350):
                                 compact[section] = {"visual_notes": short(source["visual_notes"], 350)}
                         if compact:
