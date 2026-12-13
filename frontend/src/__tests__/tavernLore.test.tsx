@@ -1,12 +1,83 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TavernPage from "../app/tavern/page";
 import after from "../app/tavern/2-江灼·交手后.json";
 import { destinations } from "../app/tavern/sceneRules";
 
 const { send, preview } = vi.hoisted(() => ({ send: vi.fn(), preview: vi.fn() }));
+beforeEach(()=>{
+    preview.mockReset();
+    vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue(undefined);
+});
+afterEach(()=>vi.restoreAllMocks());
+it("logs blocked autoplay, manual playback and completion on the original turn", async()=>{
+    window.history.replaceState(null,"","#after");
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("blocked","NotAllowedError"));
+    preview.mockResolvedValueOnce({url:"/test.mp3"});
+    render(<TavernPage/>);
+    fireEvent.click(screen.getByLabelText("朗读江灼对白"));
+    submit("你是谁");
+    await screen.findByText("请点播放收听对白。");
+    const audio=screen.getByLabelText("江灼对白");
+    fireEvent.playing(audio);
+    fireEvent.ended(audio);
+    submit("观察四周");
+    expect(records()[0].performance.events.map((event:{state:string})=>event.state)).toEqual(["synthesizing","ready","blocked","playing","completed"]);
+});
+function submit(text:string) {
+    fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:text}});
+    fireEvent.click(screen.getByRole("button",{name:"发送"}));
+}
+function records() {
+    return Object.keys(localStorage).filter(key=>key.startsWith("tavern.playtest.")).sort().map(key=>JSON.parse(localStorage.getItem(key)!));
+}
+it("keeps text available after unstructured replies and failed synthesis", async()=>{
+    window.history.replaceState(null,"","#after");
+    send.mockResolvedValueOnce({ok:true,json:async()=>({reply:"且慢。"})});
+    preview.mockRejectedValueOnce(new Error("unavailable"));
+    render(<TavernPage/>);
+    fireEvent.click(screen.getByLabelText("朗读江灼对白"));
+    submit("等等");
+    await screen.findByText("江灼：且慢。");
+    submit("你是谁");
+    await screen.findByText("对白朗读暂时不可用。");
+    submit("观察四周");
+    expect(records().map(row=>row.performance?.playback)).toEqual(["invalid_format","synthesis_failed",undefined]);
+});
+it("discards delayed synthesis after switching off", async()=>{
+    window.history.replaceState(null,"","#after");
+    let resolve!: (value:{url:string})=>void;
+    const pending = new Promise<{url:string}>(done=>{resolve=done;});
+    preview.mockReturnValueOnce(pending);
+    render(<TavernPage/>);
+    const toggle = screen.getByLabelText("朗读江灼对白");
+    fireEvent.click(toggle);
+    submit("你是谁");
+    fireEvent.click(toggle);
+    submit("观察四周");
+    resolve({url:"/old.mp3"});
+    await pending;
+    expect(records()[0].performance.playback).toBe("interrupted");
+    expect(screen.queryByLabelText("江灼对白")).toBeNull();
+});
+it("keeps one session across the duel, refusal, departure and next opening",async()=>{
+    window.history.replaceState(null,"","#before");
+    for (const line of ["我不走。","好，我这就走。"] ) send.mockResolvedValueOnce({ok:true,json:async()=>({reply:JSON.stringify({line,leave:true})})});
+    render(<TavernPage/>);
+    submit("见证交手");
+    submit("你走吧");
+    await screen.findByText("江灼：我不走。");
+    expect(screen.queryByText("下一场 · 屋檐密谈")).toBeNull();
+    submit("你走吧");
+    fireEvent.click(await screen.findByText("下一场 · 屋檐密谈"));
+    submit("观察四周");
+    const rows=records();
+    expect(new Set(rows.map(row=>row.session)).size).toBe(1);
+    expect(rows.map(row=>row.turn)).toEqual([1,2,3,4]);
+    expect(rows[2]).toMatchObject({dialogue:{speaker:"江灼"},action:{actor:"江灼"},narration:expect.stringContaining("离开"),state_delta:{exit:"江灼"},scene:{npcs:[{present_in_scene:false},{present_in_scene:true}]}});
+});
 vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview}, authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
 
 it("reads the performed line with Jiang Zhuo's voice and skips scene observations", async () => {

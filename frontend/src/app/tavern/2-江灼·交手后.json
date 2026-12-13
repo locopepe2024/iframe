@@ -17,7 +17,7 @@
     ],
     "creator": "",
     "character_version": "demo-1",
-    "extensions": {},
+    "extensions": {"public_character": "wulin.jiangzhuo.v1"},
     "character_book": {
       "name": "江灼·交手后",
       "recursive_scanning": false,

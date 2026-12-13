@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "@/lib/api";
+import { getAssetUrl } from "@/lib/utils";
+
+export function parsePerformance(raw: string) {
+    const text = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
+    if (!/^[{\[]/.test(text)) return {reply:text, emotion:null, leave:false};
+    const data = JSON.parse(text);
+    if (typeof data?.line !== "string" || !data.line.trim()) throw new Error("Missing dialogue");
+    const emotion = ["平静","高兴","悲伤","愤怒","害怕","厌恶","惊讶"].includes(data.emotion) ? data.emotion : null;
+    return {reply:data.line.trim(), emotion, leave:data.leave === true};
+}
+
+export function useDialogueAudio() {
+    const generation = useRef(0);
+    const active = useRef<((status:string)=>void) | null>(null);
+    const element = useRef<HTMLAudioElement>(null);
+    const [clip, setClip] = useState<{url:string; report:(status:string)=>void} | null>(null);
+    const [status, setStatus] = useState("");
+    function interrupt() {
+        active.current?.("interrupted");
+        generation.current++;
+        if (element.current && !element.current.paused) element.current.pause();
+    }
+    useEffect(() => {
+        const onHide = () => stop();
+        window.addEventListener("pagehide", onHide);
+        return () => { window.removeEventListener("pagehide", onHide); interrupt(); };
+    }, []);
+    function stop() {
+        interrupt();
+        setClip(null);
+        setStatus("");
+        return generation.current;
+    }
+    async function speak(id:number, text:string, voice_id:string, emotion:string | null, log:(state:string)=>void) {
+        if (id !== generation.current) return log("interrupted");
+        if (!emotion) return log("invalid_format");
+        function report(state:string) {
+            if (active.current !== report) return;
+            log(state);
+            if (state === "playing") setStatus("");
+            if (state === "blocked") setStatus("请点播放收听对白。");
+            if (state === "failed") setStatus("音频播放失败。");
+            if (["completed","failed","interrupted","synthesis_failed"].includes(state)) active.current = null;
+        }
+        active.current = report;
+        report("synthesizing");
+        setStatus("正在合成对白…");
+        try {
+            const {url} = await api.previewVoice({text, voice_id, instructions:emotion});
+            if (active.current !== report) return;
+            if (!url) throw new Error("Missing audio");
+            setClip({url:getAssetUrl(url), report});
+            setStatus("");
+            report("ready");
+        } catch {
+            if (active.current !== report) return;
+            report("synthesis_failed");
+            setStatus("对白朗读暂时不可用。");
+        }
+    }
+    useEffect(() => {
+        const audio = element.current;
+        if (!audio || !clip || active.current !== clip.report) return;
+        audio.play()?.catch(error => clip.report(error.name === "NotAllowedError" ? "blocked" : "failed"));
+    }, [clip]);
+    return {stop, speak, clip, element, status};
+}
