@@ -117,7 +117,9 @@ export default function TavernPage() {
         const q = question.trim();
         if (!q || pending || ended) return;
         const asksLocation = /^(?:这是哪里|这是哪儿|这里是哪里|我们在哪[里儿]|我在哪[里儿])[？?。！!]*$/.test(q);
-        const refusedContact = place === "原场景" && turns.some(t => /别碰我|不要碰我|不许碰我/.test(t.reply))
+        const refusedContact = place === "原场景" && turns.some(t => /别碰我|不要碰我|不许碰我/.test(t.reply)
+            || (/(?:摸|牵|碰|亲|吻)(?:一?下)?你/.test(t.question)
+                && /^(?:不成|不行|不可以|不愿意)[，。！!]|没许你这份亲近/.test(t.reply)))
             && /^(?:我)?(?:顺势|伸手)?(?:抓住|抓|摸|亲|吻)(?:了)?你/.test(q) && !/[？?吗么]/.test(q);
         const intent = asksLocation ? "观察" : refusedContact ? "动作" : classify(q, mode);
         const entries = [...card.character_book.entries];

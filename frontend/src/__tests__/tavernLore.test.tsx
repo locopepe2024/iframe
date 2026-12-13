@@ -11,16 +11,19 @@ vi.mock("@/lib/api", () => ({ API_URL: "", authenticatedFetch: send, getApiKeyId
 
 afterEach(() => { cleanup(); localStorage.clear(); send.mockReset(); });
 
-it("adjudicates contact after refusal and answers location from scene state", async () => {
+it.each([
+    ["摸你脸", "放尊重点，别碰我。"],
+    ["我们才见面，我能摸你的脸吗？", "不成，你也知道才见面，我可没许你这份亲近。"],
+])("adjudicates contact after %s and answers location from scene state", async (request, refusal) => {
     window.history.replaceState(null, "", "#after");
-    send.mockResolvedValue({ok:true, json:async () => ({reply:"放尊重点，别碰我。", model:"test"})});
+    send.mockResolvedValue({ok:true, json:async () => ({reply:refusal, model:"test"})});
     render(<TavernPage />);
     const submit = (question: string) => {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
     };
-    submit("摸你脸");
-    await screen.findByText("江灼：放尊重点，别碰我。");
+    submit(request);
+    await screen.findByText("江灼：" + refusal);
     submit("我顺势抓住你的手，吻了一下");
     submit("这是哪里");
     const rows = Object.keys(localStorage).filter(k => k.startsWith("tavern.playtest.")).sort()
