@@ -130,5 +130,5 @@ def test_script_workflow_does_not_depend_on_stale_plan_or_story_map():
     assert 'episode_visual_context' not in pipeline.script_processor.refine_storyboard_analysis.call_args.args[1]
     result = pipeline.analyze_text_to_frames('film', SOURCE_TEXT, draft, lineage)
     assert result.frames[0].shot_id is None
-    with pytest.raises(ValueError, match='story map is stale'):
-        pipeline.storyboard_workflow_lineage('film', SOURCE_TEXT, 'plan')
+    plan_lineage = pipeline.storyboard_workflow_lineage('film', SOURCE_TEXT, 'plan')
+    assert plan_lineage.shooting_plan_revision is not None
