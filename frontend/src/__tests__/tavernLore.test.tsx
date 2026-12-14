@@ -12,7 +12,40 @@ beforeEach(()=>{
     preview.mockReset();
     vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue(undefined);
 });
-afterEach(()=>vi.restoreAllMocks());
+afterEach(() => {
+    sessionStorage.clear();
+    window.history.replaceState(null, "", location.pathname);
+    vi.restoreAllMocks();
+});
+
+it("does not resubmit an interrupted turn after reload", () => {
+    send.mockReturnValue(new Promise(() => {}));
+    const page = render(<TavernPage />);
+    fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"今天的市集怎么样？"}});
+    fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    page.unmount();
+    render(<TavernPage />);
+    expect(screen.getByDisplayValue("今天的市集怎么样？")).toBeTruthy();
+    expect(screen.getByText(/上一轮结果未确认/)).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("restores the draft and completed turns without regenerating similar replies", async () => {
+    window.history.replaceState(null, "", "#after");
+    send.mockResolvedValue({ok:true, json:async () => ({reply:"我们在长街相遇。", model:"test"})});
+    const page = render(<TavernPage />);
+    for (const question of ["你还记得那天吗？", "那天还发生了什么？"]) {
+        fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
+        fireEvent.click(screen.getByRole("button", {name:"发送"}));
+        await waitFor(() => expect((screen.getByLabelText("试玩提问") as HTMLInputElement).value).toBe(""));
+    }
+    fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"未发送"}});
+    page.unmount();
+    render(<TavernPage />);
+    expect(screen.getByDisplayValue("未发送")).toBeTruthy();
+    expect(screen.getAllByText("江灼：我们在长街相遇。")).toHaveLength(2);
+    expect(send).toHaveBeenCalledTimes(2);
+});
 it("logs blocked autoplay, manual playback and completion on the original turn", async()=>{
     window.history.replaceState(null,"","#after");
     vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("blocked","NotAllowedError"));
@@ -81,6 +114,66 @@ it("keeps one session across the duel, refusal, departure and next opening",asyn
 });
 vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[]}, authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
 
+it("guides angry delivery only for spoken turns and preserves the model's punctuation", async () => {
+    window.history.replaceState(null, "", "/tavern#before");
+    const line = "你看着我！把刚才那句话，再说一遍！";
+    send.mockResolvedValueOnce({ ok: true, json: async () => ({ reply: "我听着。" }) });
+    send.mockResolvedValueOnce({ ok: true, json: async () => ({ reply: JSON.stringify({ line, emotion: "愤怒" }) }) });
+    preview.mockResolvedValueOnce({ url: "test.mp3" });
+    render(<TavernPage />);
+    submit("你听见了吗？");
+    await screen.findByText(/我听着。/);
+    expect(send.mock.calls.at(-1)?.[1].body).not.toContain("愤怒时");
+    fireEvent.click(screen.getByLabelText(/朗读江灼对白/));
+    submit("你是不敢反驳吗？");
+    await waitFor(() => expect(preview).toHaveBeenCalled());
+    const { messages } = JSON.parse(send.mock.calls.at(-1)?.[1].body);
+    const prompt = messages.find((message: { role: string }) => message.role === "system").content;
+    expect(prompt).toContain("当众污蔑");
+    expect(prompt).toContain("普通争执");
+    expect(prompt).toContain("不要套用固定开场白");
+    expect(prompt).toContain("简短的口语反问");
+    expect(prompt).toContain("收尾保留怒气");
+    expect(prompt).not.toContain("少胡说");
+    expect(preview).toHaveBeenLastCalledWith({ text: line, voice_id: expect.any(String), instructions: "愤怒" });
+});
+
+it("clears the selected delivery after a local identity reply", async () => {
+    window.history.replaceState(null, "", "/tavern#before");
+    render(<TavernPage />);
+    fireEvent.click(screen.getByText("玩家语气 · 自动"));
+    fireEvent.change(screen.getByLabelText("表达意图"), { target: { value: "质问" } });
+    submit("你是谁？");
+    await screen.findByText(/我是江灼，江湖人叫我赤焰女/);
+    expect(screen.getByLabelText("表达意图")).toHaveValue("自动");
+    expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps player delivery through retries, separate from the character voice", async () => {
+    window.history.replaceState(null, "", "/tavern#before");
+    send.mockResolvedValueOnce({ ok: false, status: 401 });
+    send.mockResolvedValueOnce({ ok: true, json: async () => ({ reply: JSON.stringify({ line: "多谢夸奖。", emotion: "平静" }) }) });
+    preview.mockResolvedValue({ url: "/test.mp3" });
+    render(<TavernPage />);
+    fireEvent.click(screen.getByLabelText("朗读江灼对白"));
+    fireEvent.change(screen.getByLabelText("玩家情绪"), { target: { value: "愤怒" } });
+    fireEvent.change(screen.getByLabelText("情绪强度"), { target: { value: "强" } });
+    fireEvent.change(screen.getByLabelText("表达意图"), { target: { value: "讥讽" } });
+    submit("你可真厉害");
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("表达意图")).toHaveValue("讥讽");
+    submit("你可真厉害");
+    await waitFor(() => expect(preview).toHaveBeenCalled());
+    const { messages } = JSON.parse(send.mock.calls[1][1].body);
+    expect(messages.at(-1).content).toBe("你可真厉害");
+    expect(messages[0].content).toContain("玩家情绪：愤怒、情绪强度：强、表达意图：讥讽");
+    expect(records().at(-1).playerDelivery).toEqual({ emotion: "愤怒", intensity: "强", intent: "讥讽" });
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ instructions: "平静" }));
+    expect(screen.getByLabelText("玩家情绪")).toHaveValue("自动");
+    expect(screen.getByLabelText("情绪强度")).toHaveValue("自动");
+    expect(screen.getByLabelText("表达意图")).toHaveValue("自动");
+});
+
 it("defaults to the first meeting while allowing the post-duel opening", async()=>{
     window.history.replaceState(null,"","/interactive-story?book=wulin&chapter=street");
     render(<InteractiveStory/>);
@@ -95,6 +188,8 @@ it("defaults to the first meeting while allowing the post-duel opening", async()
 it.each([
     [409,"UniArt API key is not configured for this user","当前工作区未配置"],
     [409,"other conflict","模型暂未返回回复"],
+    [502,"uniart_auth_failed","UniArt 认证失败"],
+    [502,"other upstream error","模型暂未返回回复"],
     [401,"expired","登录已失效"],
 ] as const)("keeps input available after %s %s",async(status, detail, expected)=>{
     window.history.replaceState(null,"","/tavern#before");

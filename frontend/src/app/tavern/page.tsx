@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CloudDownload, CloudUpload } from "lucide-react";
 import before from "./1-江灼·交手前.json";
 import after from "./2-江灼·交手后.json";
 import scout from "./3-玄宸阁探子·屋檐密谈.json";
@@ -8,7 +9,7 @@ import { AuthorOpening, type Opening } from "./AuthorOpening";
 import { API_URL, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
 import characters from "./publicCharacters.json";
 import { parsePerformance, useDialogueAudio } from "./performance";
-import { classify, destinations, recall, similarity, type Intent } from "./sceneRules";
+import { classify, destinations, recall, type Intent } from "./sceneRules";
 
 const cards = [before.data, after.data, scout.data];
 function playtestPrefix() {
@@ -16,7 +17,20 @@ function playtestPrefix() {
     return identity ? "tavern.playtest.v2.key." + identity + "." : "tavern.playtest.v2.guest.";
 }
 
-type Turn = { question: string; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
+const deliveryFields = [
+    { key: "emotion", label: "玩家情绪", choices: ["平静", "高兴", "悲伤", "愤怒", "害怕", "厌恶", "惊讶", "委屈"] },
+    { key: "intensity", label: "情绪强度", choices: ["轻", "中", "强"] },
+    { key: "intent", label: "表达意图", choices: ["赞赏", "讥讽", "质问", "挑衅", "安慰", "道歉", "玩笑", "求助"] },
+] as const;
+type PlayerDelivery = Record<typeof deliveryFields[number]["key"], string>;
+const automaticDelivery: PlayerDelivery = { emotion: "自动", intensity: "自动", intent: "自动" };
+
+function deliveryText(delivery: PlayerDelivery) {
+    return deliveryFields.filter(field => delivery[field.key] !== "自动")
+        .map(field => field.label + "：" + delivery[field.key]).join("、");
+}
+
+type Turn = { question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
 type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
@@ -78,6 +92,7 @@ export default function TavernPage() {
     const [ended, setEnded] = useState(false);
     const [timeline, setTimeline] = useState<string[]>([]);
     const [question, setQuestion] = useState("");
+    const [delivery, setDelivery] = useState(automaticDelivery);
     const [turns, setTurns] = useState<Turn[]>([]);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState("");
@@ -85,6 +100,20 @@ export default function TavernPage() {
     const session = useRef("");
     const sequence = useRef(0);
     const positions = useRef(new Map<string, string>());
+    const [resumeKey, setResumeKey] = useState("");
+    const owner = useRef("");
+    const revision = useRef("");
+    const generation = useRef(0);
+    const [syncing, setSyncing] = useState(false);
+    useEffect(() => {
+        if (!resumeKey || owner.current !== playtestPrefix()) return;
+        try {
+            sessionStorage.setItem(resumeKey, JSON.stringify({
+                scene, place, ended, departed, delivery, timeline, question, turns, pending, mode, party, revision: revision.current,
+                session: session.current, sequence: sequence.current, positions: Array.from(positions.current),
+            }));
+        } catch { setLogStatus("浏览器无法保存当前剧情，刷新前请导出试玩记录。"); }
+    }, [resumeKey, scene, place, ended, timeline, question, turns, pending, mode, party, departed, delivery, syncing]);
     const [logStatus, setLogStatus] = useState("");
     function exportLogs() {
         try {
@@ -124,6 +153,11 @@ export default function TavernPage() {
     }
     function selectScene(index: number, continuing = false) {
         stopVoice();
+        generation.current++;
+        revision.current = "";
+        setSyncing(false);
+        setLogStatus("");
+        setPending(false);
         if (!continuing) {
             session.current = "";
             sequence.current = 0;
@@ -138,10 +172,59 @@ export default function TavernPage() {
         setMode("自动");
         setTurns([]);
         setQuestion("");
+        setDelivery(automaticDelivery);
+    }
+    async function checkpoint(save: boolean) {
+        if (draft || pending || syncing || owner.current !== playtestPrefix()) return;
+        if (!save && turns.length && !window.confirm("用云端剧情替换本场进度？未发送的输入会保留。")) return;
+        const epoch = generation.current;
+        const current = () => generation.current === epoch && owner.current === playtestPrefix();
+        setSyncing(true);
+        setLogStatus("");
+        try {
+            const params = new URLSearchParams(location.search);
+            const scope = JSON.stringify(["v1", params.get("book") || params.get("storySeries"),
+                params.get("chapter") || params.get("storyEpisode"), scene, party?.player, party?.companion]);
+            const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
+            const slot = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+            if (!current()) return;
+            const url = `${API_URL}/agent/tavern/saves/${slot}`;
+            const response = await authenticatedFetch(save ? `${url}?version=${revision.current}` : url, save ? {
+                method: "PUT", headers: {"Content-Type":"application/json"}, signal: AbortSignal.timeout(15000),
+                body: JSON.stringify({place, ended, departed, timeline, positions: Object.fromEntries(positions.current),
+                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery}) => ({question, reply, narration, fromCard, playerDelivery}))}),
+            } : {method: "GET", cache: "no-store", signal: AbortSignal.timeout(15000)});
+            if (!current()) return;
+            if (!response.ok) {
+                setLogStatus(response.status === 409 ? "云端已有其他进度，未覆盖。请先读取存档。" :
+                    response.status === 404 ? "本场暂无云端存档。" : "同步失败，本地剧情已保留。");
+                return;
+            }
+            const {version, state} = await response.json();
+            if (!current()) return;
+            if (!save) {
+                positions.current = new Map(Object.entries<string>(state.positions));
+                session.current = "";
+                sequence.current = 0;
+                stopVoice();
+                setDeparted(Boolean(state.departed));
+                setPlace(state.place);
+                setTimeline(state.timeline);
+                setTurns(state.turns);
+                setEnded(state.ended);
+                setError("");
+            }
+            revision.current = version;
+            setLogStatus(save ? "剧情已保存到云端。" : "已读取云端剧情。");
+        } catch {
+            if (current()) setLogStatus("同步未确认，本地剧情已保留。");
+        } finally {
+            if (current()) setSyncing(false);
+        }
     }
     async function send() {
         const q = question.trim();
-        if (!q || pending || ended) return;
+        if (!q || pending || syncing || ended || owner.current !== playtestPrefix()) return;
         const generation = stopVoice();
         const wantsVoice = spoken && voice?.name === card.name;
         const decideExit = scene === 1 && place === "原场景" && /^(?:江灼[，, ]*)?你走吧[。！!]*$/.test(q) && mode !== "观察";
@@ -196,6 +279,7 @@ export default function TavernPage() {
             setPlace(move.place);
             setTurns(previous => [...previous, {question: q, reply: "", narration: move.text}]);
             setQuestion("");
+            setDelivery(automaticDelivery);
             return;
         }
         const identity = party && /^(那)?我是谁[？?。]*$/.test(q) ? "你是"+party.player+"。" : draft ? undefined : identityReply(q, card.name);
@@ -204,6 +288,7 @@ export default function TavernPage() {
             perform(identity,"平静");
             setTurns(previous => [...previous, {question: q, reply: identity, fromCard: true}]);
             setQuestion("");
+            setDelivery(automaticDelivery);
             return;
         }
         setPending(true);
@@ -213,6 +298,7 @@ export default function TavernPage() {
         const change = action && nextPositions.get(action.item) !== action.location ? action : undefined;
         if (change) nextPositions.set(change.item, change.location);
         const narration = change ? `${change.item}放在了${change.location}。` : undefined;
+        const playerDelivery = intent === "对话" ? delivery : undefined;
         const messages = [
             {role: "system", content: [
                 "你是剧中发言者，用第一人称简短作答。江灼是赤焰女，苏砚是雪痕客，两人身份各异。问姓名时直接报自己的名字。玩家说的「我」就是正在和你说话的玩家，「你」就是你扮演的角色。玩家问你对自己的看法时，直接对眼前的玩家说出你的印象。不得添加设定以外的招式、称号或往事。",
@@ -221,46 +307,49 @@ export default function TavernPage() {
                 ...(draft?.facts.map(f => f.text) || []),
                 card.scenario.replace("你是", "玩家是"), card.system_prompt,
                 "开场旁白与引语：" + card.first_mes, ...lore.injected.map(entry => entry.content),
-                ...(wantsVoice ? ['根据本轮对话和江灼的立场选择她的表达情绪。只返回 JSON 对象，line 为江灼亲口说的台词（省略动作和旁白），emotion 只能为平静、高兴、悲伤、愤怒、害怕、厌恶、惊讶之一。'] : []),
+                ...(playerDelivery ? [
+                    "本轮玩家语气：" + (deliveryText(playerDelivery) || "自动") + "。未指定的玩家情绪、强度和表达意图由你根据原话和上下文判断，不确定时不要强行推断。玩家语气不是角色的情绪指令，角色按自身立场回应，不复述标签。",
+                ] : []),
+                ...(wantsVoice ? ['根据本轮对话和江灼的立场选择她的表达情绪。普通争执中保持克制。被当众污蔑、确实愤怒时，可先用短句喝止对方，再用简短的口语反问直指对方的指控，收尾保留怒气，避免长篇辩解和书面措辞。不要套用固定开场白。按语意断句，用停顿突出重音，避免堆砌感叹号，不写朗读提示。只返回 JSON 对象，line 为江灼亲口说的台词（省略动作和旁白），emotion 只能为平静、高兴、悲伤、愤怒、害怕、厌恶、惊讶之一。'] : []),
                 ...(decideExit ? [`场次目标：${goal}。根据江灼的立场自主决定去留。只返回 JSON，line 是台词，leave 是布尔值，仅当江灼明确答应并立即离开时为 true，拒绝、犹豫或只告别均为 false。${wantsVoice ? "保留 emotion。" : ""}`] : []),
                 ...(party ? ["本次试玩的玩家身份与同行设置："+JSON.stringify(party)+"。玩家身份以此为准；同行者与玩家同处一地。"] : []),
                 ...(nextPositions.size ? ["本场已确认的物品位置：" + JSON.stringify(Object.fromEntries(nextPositions))] : []),
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
             ].join("\n")},
-            ...turns.slice(-8).flatMap(turn => [{role: "user", content: modelQuestion(turn.question)}, {role: "assistant", content: turn.reply || "旁白：" + turn.narration}]),
+            ...turns.slice(-8).flatMap(turn => {
+                const tone = turn.playerDelivery && deliveryText(turn.playerDelivery);
+                const content = (tone ? "【当时的玩家语气：" + tone + "】" : "") + modelQuestion(turn.question);
+                return [{role: "user", content}, {role: "assistant", content: turn.reply || "旁白：" + turn.narration}];
+            }),
             {role: "user", content: modelQuestion(q)},
         ];
         const request = {messages, model: "gpt-6-astra", max_tokens: 256};
-        const trace = {source: "model", request, hits: hits.map(entry => entry.id), injectedIds: lore.injected.map(entry => entry.id)};
+        const trace = {source: "model", request, playerDelivery, hits: hits.map(entry => entry.id), injectedIds: lore.injected.map(entry => entry.id)};
         record({...trace, status: "pending"});
         try {
-            async function generate() {
             const response = await authenticatedFetch(`${API_URL}/agent/tavern/chat`, {
                 method: "POST", headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({messages}),
                 signal: AbortSignal.timeout(90000),
             });
             if (!response.ok) {
-                if (response.status === 409) {
+                if (response.status === 409 || response.status === 502) {
                     const body = await response.json().catch(() => null);
-                    if (body?.detail === "UniArt API key is not configured for this user") {
+                    if (response.status === 502 && body?.detail === "uniart_auth_failed") {
+                        throw new Error("HTTP 502: uniart_auth_failed");
+                    }
+                    if (response.status === 409 && body?.detail === "UniArt API key is not configured for this user") {
                         throw new Error("HTTP 409: uniart_key_missing");
                     }
                 }
                 throw new Error("HTTP " + response.status);
             }
             const data = await response.json();
-            return wantsVoice || decideExit ? {...data,...parsePerformance(data.reply)} : {...data,leave:false};
-            }
-            let result = await generate();
-            if (typeof result.reply === "string" && turns.slice(-3).some(t=>t.reply && similarity(result.reply,t.reply)>0.75)) {
-                messages[0] = {...messages[0],content:messages[0].content+"\n上一候选台词与近期发言重复，请依据本轮问题重新措辞。"};
-                result = await generate();
-            }
+            const result = wantsVoice || decideExit ? {...data,...parsePerformance(data.reply)} : {...data,leave:false};
             const reply = result.reply?.trim();
             if (!reply) throw new Error("Empty reply");
-            if (activeSession !== session.current) return;
+            if (activeSession !== session.current || owner.current !== playtestPrefix()) return;
             positions.current = nextPositions;
             const left = decideExit && result.leave && !/不走|不离开|不打算走|偏要留下/.test(reply);
             const outcome = left ? "江灼转身离开长街，苏砚仍在场。" : narration;
@@ -273,21 +362,24 @@ export default function TavernPage() {
                 scene:snapshot(place,left), ...(left ? {action:{actor:card.name,text:"离开长街"}} : {}),
                 state_delta:left ? {exit:card.name,next_scene:scout.data.creator_notes} : change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
             perform(reply,result.emotion);
-            setTurns(previous => [...previous, {question: q, reply, narration:outcome, messages, lore}]);
+            setTurns(previous => [...previous, {question: q, reply, narration:outcome, messages, lore, playerDelivery}]);
             setQuestion("");
+            setDelivery(automaticDelivery);
         } catch (cause) {
             record({...trace, status: "error", error: cause instanceof Error ? cause.message : "Request failed"});
-            if (activeSession !== session.current) return;
+            if (activeSession !== session.current || owner.current !== playtestPrefix()) return;
             const reason = cause instanceof Error ? cause.message : "";
             if (reason === "HTTP 409: uniart_key_missing") {
                 setError(getApiKeyIdentity() ? "当前工作区未配置 UniArt API Key，请在 iFrame 设置中配置后重试。" : "请先在 iFrame 登录并配置 UniArt API Key，再继续对话。");
+            } else if (reason === "HTTP 502: uniart_auth_failed") {
+                setError("UniArt 认证失败，请在 iFrame 设置中核对当前工作区的 UniArt API Key 后重试。");
             } else if (reason === "HTTP 401") {
                 setError("登录已失效，请重新登录 iFrame 后重试。");
             } else {
                 setError("模型暂未返回回复，请重试。");
             }
         } finally {
-            setPending(false);
+            if (activeSession === session.current) setPending(false);
         }
     }
     useEffect(() => {
@@ -295,7 +387,35 @@ export default function TavernPage() {
             const data = JSON.parse(localStorage.getItem("tavern.openings.v1") || "[]");
             if (Array.isArray(data)) setSaved(data.filter(d => d && typeof d.name === "string" && typeof d.source === "string" && typeof d.greeting === "string" && Array.isArray(d.facts)));
         } catch { setError("无法读取已保存的开场。"); }
-        const chooseOpening = () => selectScene(window.location.hash === "#scout" ? 2 : window.location.hash === "#after" ? 1 : 0);
+        const chooseOpening = () => {
+            owner.current = playtestPrefix();
+            const key = JSON.stringify(["tavern.session.v1", owner.current, location.search, location.hash]);
+            setResumeKey(key);
+            selectScene(location.hash === "#scout" ? 2 : location.hash === "#after" ? 1 : 0);
+            try {
+                const state = JSON.parse(sessionStorage.getItem(key) || "null");
+                if (!state || !Number.isInteger(state.scene) || !cards[state.scene] || !Array.isArray(state.turns)
+                    || !Array.isArray(state.timeline) || typeof state.question !== "string"
+                    || !["原场景", "船上", "江宁城"].includes(state.place)) return;
+                const active = new URLSearchParams(location.search).get("party") === "1"
+                    ? JSON.parse(sessionStorage.getItem("story.active." + (getApiKeyIdentity() || "guest")) || "null") : null;
+                if (JSON.stringify(active) !== JSON.stringify(state.party)) return;
+                positions.current = new Map(state.positions);
+                session.current = state.session;
+                sequence.current = state.sequence;
+                revision.current = state.revision || "";
+                setDelivery(state.delivery || automaticDelivery);
+                setDeparted(Boolean(state.departed));
+                setScene(state.scene);
+                setPlace(state.place);
+                setEnded(state.ended);
+                setTimeline(state.timeline);
+                setQuestion(state.question);
+                setTurns(state.turns);
+                setMode(state.mode);
+                if (state.pending) setError("上一轮结果未确认，已保留输入，未自动重发。");
+            } catch { setError("无法恢复上次剧情。"); }
+        };
         chooseOpening();
         window.addEventListener("hashchange", chooseOpening);
         return () => window.removeEventListener("hashchange", chooseOpening);
@@ -317,7 +437,11 @@ export default function TavernPage() {
         {party && <p>我：{party.player} · 同行：{party.companion || "无"}</p>}
         <label><input type="checkbox" checked={debug} onChange={e => setDebug(e.target.checked)} /> 开发者模式</label>
         <p className="text-sm">试玩对话和模型调试记录保存在此浏览器。<button type="button" onClick={exportLogs}>导出试玩记录</button></p>
-        {logStatus && <p role="status">{logStatus}</p>}
+        {!draft && <fieldset className="flex flex-wrap gap-4" disabled={pending || syncing}>
+            <button type="button" className="flex min-h-11 items-center gap-1 disabled:opacity-50" disabled={!turns.length} onClick={() => void checkpoint(true)}><CloudUpload size={16} aria-hidden />云端存档</button>
+            <button type="button" className="flex min-h-11 items-center gap-1 disabled:opacity-50" onClick={() => void checkpoint(false)}><CloudDownload size={16} aria-hidden />读取存档</button>
+        </fieldset>}
+        {syncing ? <p role="status">同步中…</p> : logStatus && <p role="status">{logStatus}</p>}
         <fieldset disabled={pending}><AuthorOpening onSave={saveOpening} /></fieldset>
         <label className="flex items-center gap-3">试玩开场
             <select className="rounded border border-glass-border bg-surface p-2" disabled={pending} value={scene} onChange={e => selectScene(Number(e.target.value))}>
@@ -329,9 +453,10 @@ export default function TavernPage() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
-            {turns.map(({question: q, reply, narration, fromCard, messages, lore}, i) => {
+            {turns.map(({question: q, reply, narration, fromCard, messages, lore, playerDelivery}, i) => {
                 return <article key={i} className="border-t border-glass-border pt-3">
                     <p className="font-medium">{q}</p>
+                    {playerDelivery && deliveryText(playerDelivery) && <small className="text-text-secondary">{deliveryText(playerDelivery)}</small>}
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     {reply && <p className="my-2">{card.name}：{reply}</p>}
                     {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书命中 {lore?.matched ?? 0} 条，注入 {lore?.injected.length ?? 0} 条</summary>
@@ -342,6 +467,22 @@ export default function TavernPage() {
             })}
         </section>
         {error && <p role="alert">{error}</p>}
+        {!ended && place === "原场景" && (mode === "自动" || mode === "对话") && (
+            <details className="shrink-0 px-4 text-sm">
+                <summary className="cursor-pointer py-2">玩家语气 · {deliveryFields.map(field => delivery[field.key]).filter(value => value !== "自动").join(" / ") || "自动"}</summary>
+                <fieldset disabled={pending} className="grid grid-cols-3 gap-2 pb-2">
+                    {deliveryFields.map(({ key, label, choices }) => (
+                        <label key={key} className="min-w-0">{label}
+                            <select className="mt-1 block min-h-11 w-full rounded border border-glass-border bg-surface px-1" value={delivery[key]}
+                                onChange={event => setDelivery({ ...delivery, [key]: event.target.value })}>
+                                <option>自动</option>
+                                {choices.map(choice => <option key={choice}>{choice}</option>)}
+                            </select>
+                        </label>
+                    ))}
+                </fieldset>
+            </details>
+        )}
         <div className="flex flex-wrap items-center gap-2 px-4"><select aria-label="输入模式" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>{["自动","对话","动作","观察"].map(m=><option key={m}>{m}</option>)}</select>
         {departed && <button className="min-h-11 px-2" onClick={()=>selectScene(2,true)}>下一场 · 屋檐密谈</button>}
         {ended ? <button onClick={()=>selectScene(scene)}>重新开始</button> : [place === "船上" ? "前往江宁城" : "观察四周",...(place === "原场景" && scene < 2 ? [scene === 0 ? "见证交手" : "你走吧"] : []),"结束本场"].map(s=><button className="min-h-11 px-1" disabled={pending} key={s} onClick={()=>{setMode("自动");setQuestion(s)}}>{s}</button>)}</div>
@@ -350,7 +491,7 @@ export default function TavernPage() {
             void send();
         }}>
             <input maxLength={1600} disabled={pending} className="min-w-0 flex-1 rounded border border-glass-border bg-surface p-2" aria-label="试玩提问" placeholder={place === "船上" ? "观察河面，或前往江宁城" : place === "江宁城" ? "查看码头" : "你亲自领教过雪痕客的剑法吗？"} value={question} onChange={e => setQuestion(e.target.value)} />
-            <button type="submit" disabled={pending || !question.trim()} className="rounded border border-glass-border px-3 disabled:opacity-50">{pending ? "回复中…" : "发送"}</button>
+            <button type="submit" disabled={pending || syncing || !question.trim()} className="rounded border border-glass-border px-3 disabled:opacity-50">{pending ? "回复中…" : "发送"}</button>
         </form>}
         </div>
     </main>;

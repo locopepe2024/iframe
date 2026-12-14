@@ -1052,6 +1052,57 @@ def _agent_chat_models(items):
     return result
 
 
+class TavernSavedTurn(BaseModel):
+    question: str = Field(max_length=1600)
+    reply: str = Field(max_length=64000)
+    narration: str | None = Field(default=None, max_length=64000)
+    fromCard: bool = False
+    playerDelivery: dict[str, str] | None = None
+
+
+class TavernCheckpoint(BaseModel):
+    turns: list[TavernSavedTurn] = Field(min_length=1, max_length=1000)
+    timeline: list[str] = Field(max_length=1000)
+    place: Literal['原场景', '船上', '江宁城']
+    ended: bool
+    departed: bool = False
+    positions: dict[str, str] = Field(max_length=1000)
+
+
+def _checkpoint_db(db):
+    db.execute('CREATE TABLE IF NOT EXISTS tavern_saves (owner TEXT NOT NULL, slot TEXT NOT NULL, '
+               'version TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,slot))')
+
+
+@router.get('/tavern/saves/{slot}')
+def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context)):
+    with database() as db:
+        _checkpoint_db(db)
+        row = db.execute('SELECT version,payload FROM tavern_saves WHERE owner=? AND slot=?',
+                         (ctx.owner_profile_id, slot)).fetchone()
+        if not row:
+            raise HTTPException(404, '本场暂无存档')
+        return {'version': row['version'], 'state': json.loads(row['payload'])}
+
+
+@router.put('/tavern/saves/{slot}')
+def write_tavern_save(slot: str, body: TavernCheckpoint, version: str = '', ctx: UserContext = Depends(require_user_context)):
+    if not re.fullmatch('[a-f0-9]{64}', slot):
+        raise HTTPException(422, '无效的存档位置')
+    payload = body.model_dump_json(exclude_none=True)
+    if len(payload.encode()) > 2_000_000:
+        raise HTTPException(413, '剧情过长，无法存档')
+    revision = uuid.uuid4().hex
+    with database() as db:
+        _checkpoint_db(db)
+        cursor = db.execute('INSERT INTO tavern_saves VALUES (?,?,?,?) ON CONFLICT(owner,slot) DO UPDATE '
+                            'SET version=excluded.version,payload=excluded.payload WHERE tavern_saves.version=?',
+                            (ctx.owner_profile_id, slot, revision, payload, version))
+        if not cursor.rowcount:
+            raise HTTPException(409, '已有其他存档，未覆盖')
+    return {'version': revision}
+
+
 class TavernMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str = Field(max_length=64000)
@@ -1063,13 +1114,15 @@ class TavernRequest(BaseModel):
 
 @router.post("/tavern/chat")
 def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context)):
-    from openai import APIError, OpenAI
+    from openai import APIError, AuthenticationError, OpenAI
     model = "gpt-6-astra"
     config = get_user_config_store().get_runtime_uniart(ctx)
     messages = [message.model_dump() for message in body.messages]
     try:
         with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
             response = client.chat.completions.create(model=model, messages=messages, max_tokens=256)
+    except AuthenticationError:
+        raise HTTPException(502, "uniart_auth_failed") from None
     except APIError:
         raise HTTPException(502, "云模型请求失败，请检查当前账号的模型权限后重试") from None
     if not response.choices or not response.choices[0].message.content:
