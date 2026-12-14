@@ -12,7 +12,13 @@ export function parsePerformance(raw: string) {
     const emotion = ["平静","高兴","悲伤","愤怒","害怕","厌恶","惊讶"].includes(data.emotion) ? data.emotion : null;
     const choices = storyChoices(data.choices);
     const storyObject = readStoryObject(data.storyObject);
-    return {reply:data.line.trim(), emotion, leave:data.leave === true, ...(storyObject ? {storyObject} : {}), ...(choices ? {choices} : {})};
+    const narration = typeof data.narration === "string" ? data.narration.trim() : "";
+    return {
+        reply: data.line.trim(), emotion, leave: data.leave === true,
+        ...(narration && narration.length <= 96 && narration !== data.line.trim() ? {narration} : {}),
+        ...(storyObject ? {storyObject} : {}),
+        ...(choices ? {choices} : {}),
+    };
 }
 
 export function useDialogueAudio() {

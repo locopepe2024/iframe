@@ -61,6 +61,29 @@ it("renders the current turn's choices without inventing old replies when the to
     expect(send).toHaveBeenCalledTimes(3);
 });
 
+it("carries the chosen destination and its surroundings into the next turn after reload", async () => {
+    const replies = [
+        JSON.stringify({line:"往哪边走由你挑。", choices:["往粮铺那边走。", "沿长街往另一头走。"]}),
+        JSON.stringify({line:"你看那边。", narration:"粮铺门前，掌柜正望着街口。", choices:["问问掌柜。", "看看街口。"]}),
+        "他在等送粮的人。",
+    ];
+    for (const reply of replies) send.mockResolvedValueOnce({ok:true, json:async () => ({reply})});
+    const page = render(<TavernPage />);
+    fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"要不要一起走一段？"}});
+    fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    fireEvent.click(await screen.findByRole("button", {name:"往粮铺那边走。"}));
+    await screen.findByText("旁白：粮铺门前，掌柜正望着街口。");
+    expect(send).toHaveBeenCalledTimes(2);
+    page.unmount();
+    render(<TavernPage />);
+    fireEvent.click(await screen.findByRole("button", {name:"问问掌柜。"}));
+    await screen.findByText(/他在等送粮的人/);
+    const messages = JSON.parse(send.mock.calls[2][1].body).messages;
+    expect(messages.at(-2).content).toBe("旁白：粮铺门前，掌柜正望着街口。\n你看那边。");
+    expect(messages.at(-1).content).toBe("问问掌柜。");
+    expect(send).toHaveBeenCalledTimes(3);
+});
+
 it("offers a one-click response when the destination is undecided in plain dialogue", async () => {
     send.mockResolvedValueOnce({ok:true, json:async () => ({reply:"我还没定，先离开这条街，省得再听那些大道理。"})})
         .mockResolvedValueOnce({ok:true, json:async () => ({reply:"好，一起走吧。"})});
