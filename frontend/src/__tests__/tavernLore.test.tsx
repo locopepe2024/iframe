@@ -18,6 +18,54 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+it("opens a saved letter locally and includes the clue in a follow-up", async () => {
+    const storyObject = {kind:"letter", title:"旧信", body:"桥头见。"};
+    const reply = JSON.stringify({line:"看看这封信。", storyObject});
+    send.mockResolvedValueOnce({ok:true, json:async () => ({reply})})
+        .mockResolvedValueOnce({ok:true, json:async () => ({reply:"在东边。"})});
+    const page = render(<TavernPage />);
+    fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"有什么消息？"}});
+    fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    await screen.findByText("旧信");
+    page.unmount();
+    render(<TavernPage />);
+    fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"桥在哪里？"}});
+    const title = screen.getByText("旧信");
+    fireEvent.click(title);
+    expect(title.closest("details")?.open).toBe(true);
+    fireEvent.click(title);
+    expect(title.closest("details")?.open).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByDisplayValue("桥在哪里？")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    await screen.findByText(/在东边。/);
+    expect(JSON.parse(send.mock.calls[1][1].body).messages.at(-2).content).toContain("桥头见。");
+});
+
+it("retries a failed choice without sending the draft and restores the locked choice", async () => {
+    const reply = JSON.stringify({line:"有什么事？", choices:["说明来意", "保持沉默"]});
+    send.mockResolvedValueOnce({ok:true, json:async () => ({reply})})
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ok:true, json:async () => ({reply:"我知道了。"})});
+    const page = render(<TavernPage />);
+    const input = screen.getByLabelText("试玩提问");
+    fireEvent.change(input, {target:{value:"我有件事想说"}});
+    fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    const choice = await screen.findByRole("button", {name:"说明来意"});
+    fireEvent.change(input, {target:{value:"未发送的草稿"}});
+    fireEvent.click(choice);
+    await screen.findByText(/模型暂未返回回复/);
+    expect(screen.getByDisplayValue("未发送的草稿")).toBeTruthy();
+    fireEvent.click(choice);
+    await screen.findByText("已选：说明来意");
+    page.unmount();
+    render(<TavernPage />);
+    expect(screen.getByDisplayValue("未发送的草稿")).toBeTruthy();
+    expect((screen.getByText("已选：说明来意") as HTMLButtonElement).disabled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(send.mock.calls[2][1].body).messages.at(-1).content).toBe("说明来意");
+});
+
 it("does not resubmit an interrupted turn after reload", () => {
     send.mockReturnValue(new Promise(() => {}));
     const page = render(<TavernPage />);

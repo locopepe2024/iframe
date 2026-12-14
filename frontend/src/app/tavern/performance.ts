@@ -1,3 +1,5 @@
+import { storyChoices } from "./storyChoices";
+import { readStoryObject } from "./StoryObjectCard";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { getAssetUrl } from "@/lib/utils";
@@ -8,7 +10,9 @@ export function parsePerformance(raw: string) {
     const data = JSON.parse(text);
     if (typeof data?.line !== "string" || !data.line.trim()) throw new Error("Missing dialogue");
     const emotion = ["平静","高兴","悲伤","愤怒","害怕","厌恶","惊讶"].includes(data.emotion) ? data.emotion : null;
-    return {reply:data.line.trim(), emotion, leave:data.leave === true};
+    const choices = storyChoices(data.choices);
+    const storyObject = readStoryObject(data.storyObject);
+    return {reply:data.line.trim(), emotion, leave:data.leave === true, ...(storyObject ? {storyObject} : {}), ...(choices ? {choices} : {})};
 }
 
 export function useDialogueAudio() {

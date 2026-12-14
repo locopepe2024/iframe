@@ -13,6 +13,7 @@ import unicodedata
 from contextlib import contextmanager
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit, unquote
+from typing import Annotated
 from typing import Literal
 import mimetypes
 import base64
@@ -1052,7 +1053,16 @@ def _agent_chat_models(items):
     return result
 
 
+class TavernStoryObject(BaseModel):
+    kind: Literal['letter', 'photo', 'message']
+    title: str = Field(min_length=1, max_length=32)
+    body: str = Field(min_length=1, max_length=96)
+
+
 class TavernSavedTurn(BaseModel):
+    storyObject: TavernStoryObject | None = None
+    choices: list[Annotated[str, Field(min_length=1, max_length=32)]] | None = Field(default=None, min_length=2, max_length=3)
+    picked: bool = False
     question: str = Field(max_length=1600)
     reply: str = Field(max_length=64000)
     narration: str | None = Field(default=None, max_length=64000)
