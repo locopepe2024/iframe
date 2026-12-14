@@ -28,8 +28,8 @@ export function useAgentConversation(enabled: boolean, sessionId: string | null)
   const [skillsLoaded, setSkillsLoaded] = useState(false);
   const active = useRef(sessionId);
   active.current = sessionId;
-  const sending = useRef(false);
-  const lastSubmittedAt = useRef(0);
+  const sending = useRef(new Map<string, ChatMessage>());
+  const messageVersions = useRef(new Map<string, number>());
   const failedMessages = useRef(new Map<string, ChatMessage[]>());
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -57,18 +57,24 @@ export function useAgentConversation(enabled: boolean, sessionId: string | null)
     return () => window.removeEventListener('lumenx:uniart-skus-changed', changed);
   }, []);
   useEffect(() => {
-    if (!sessionId) { setMessages([]); setRemoteBusy(false); return; }
+    setBusy(!!sessionId && sending.current.has(sessionId));
+    setKnowledgeQuery('');
+    setError('');
+    if (!sessionId) { setMessages([]); setRemoteBusy(false); setLoading(false); return; }
     const currentSessionId = sessionId;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let first = true;
-    setLoading(true); setError(''); setMessages(failedMessages.current.get(currentSessionId) || []); setRemoteBusy(false);
+    const pending = sending.current.get(currentSessionId);
+    const failed = failedMessages.current.get(currentSessionId) || [];
+    setLoading(true); setError(''); setMessages(pending ? [...failed, pending] : failed); setRemoteBusy(false);
     async function refresh() {
-      const startedAt = Date.now();
+      const version = messageVersions.current.get(currentSessionId);
       try {
         const conversation = await agentRequest<{ session: ChatSession | null; messages: ChatMessage[]; busy_until: number }>(`/playground/${currentSessionId}`);
         if (cancelled) return;
-        if (!sending.current && startedAt >= lastSubmittedAt.current) {
+        if (version !== messageVersions.current.get(currentSessionId)) return;
+        if (!sending.current.has(currentSessionId)) {
           const failed = (failedMessages.current.get(currentSessionId) || []).filter(local => !conversation.messages.some(remote =>
             remote.role === 'user' && remote.content === local.content
             && JSON.stringify(remote.input_media || []) === JSON.stringify(local.input_media || [])
@@ -114,11 +120,12 @@ export function useAgentConversation(enabled: boolean, sessionId: string | null)
     }
     try {
       await agentRequest(`/sessions/playground-${sessionId}/messages/${id}`, 'DELETE');
+      messageVersions.current.set(sessionId, (messageVersions.current.get(sessionId) ?? 0) + 1);
       if (active.current === sessionId) setMessages(m => m.filter(x => x.id !== id));
     } catch (e) { if (active.current === sessionId) setError(e instanceof Error ? e.message : '删除失败'); }
   }
   async function send() {
-    if (!sessionId || sending.current || remoteBusy || loading || modelsLoading || modelsError || !models.some(m => m.api_model_id === model)) return;
+    if (!sessionId || sending.current.has(sessionId) || remoteBusy || loading || modelsLoading || modelsError || !models.some(m => m.api_model_id === model)) return;
     const snapshot = usePlaygroundStore.getState();
     if (!snapshot.prompt.trim()) return;
     const { inputMedia, prompt: submittedPrompt } = selectMentionedReferences(snapshot.prompt, snapshot.inputMedia, snapshot.mediaNames, snapshot.history);
@@ -127,14 +134,17 @@ export function useAgentConversation(enabled: boolean, sessionId: string | null)
       setError('H3 提示词优化模型不支持知识库检索，请切换普通 Chat 模型');
       return;
     }
-    sending.current = true; setBusy(true); setError('');
+    setBusy(true); setError('');
     const pendingId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const assetNames = inputMedia.map(p => referenceName(p, snapshot.mediaNames, snapshot.history));
-    setMessages(current => [...current, {
+    const pendingMessage: ChatMessage = {
       id: pendingId, role: 'user', content: submittedPrompt,
       input_media: inputMedia, asset_names: assetNames,
       created_at: Date.now() / 1000, model, pending: true,
-    }]);
+    };
+    sending.current.set(sessionId, pendingMessage);
+    messageVersions.current.set(sessionId, (messageVersions.current.get(sessionId) ?? 0) + 1);
+    setMessages(current => [...current, pendingMessage]);
     usePlaygroundStore.getState().setPrompt('');
     try {
       const { session } = await agentRequest<{ session: ChatSession }>('/sessions', 'POST', {
@@ -153,7 +163,6 @@ export function useAgentConversation(enabled: boolean, sessionId: string | null)
         } : {}),
       });
       if (active.current === sessionId) {
-        lastSubmittedAt.current = Date.now();
         setMessages(m => [...m.filter(x => x.id !== pendingId && x.id !== result.user_message.id && x.id !== result.assistant_message.id), result.user_message, result.assistant_message]);
       }
     } catch (e) {
@@ -168,7 +177,11 @@ export function useAgentConversation(enabled: boolean, sessionId: string | null)
         if (message === '当前会话正在回复') setRemoteBusy(true);
       }
     }
-    finally { sending.current = false; setBusy(false); }
+    finally {
+      sending.current.delete(sessionId);
+      messageVersions.current.set(sessionId, (messageVersions.current.get(sessionId) ?? 0) + 1);
+      if (active.current === sessionId) setBusy(false);
+    }
   }
   return { models, model, setModel, modelsLoading, modelsError, reloadModels: () => setRevision(r => r + 1), messages, busy: busy || remoteBusy, loading: loading || modelsLoading || !!modelsError, error, send, removeMessage, companionSkills, toggleCompanionSkill, knowledgeSearch, setKnowledgeSearch, knowledgeQuery, setKnowledgeQuery, liveResearch, setLiveResearch, liveResearchAvailable };
 }

@@ -42,9 +42,9 @@ export function toPlaygroundSession(resp: PlaygroundSessionResponse): Playground
 
 export async function openPlaygroundSession(session: PlaygroundSession): Promise<void> {
   const store = usePlaygroundStore.getState();
+  const current = store.sessions.find(item => item.id === session.id) ?? session;
   store.setHistory([]);
-  store.setActiveSession(session.id);
-  store.applySessionDraft(session.draft);
+  store.applySessionDraft(current.draft, current.id);
 
   try {
     const history = (await playgroundApi.getHistory(100, 0, session.id)).map(toPlaygroundGeneration);

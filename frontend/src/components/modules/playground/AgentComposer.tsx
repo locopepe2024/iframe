@@ -65,7 +65,7 @@ function ToolButton({
       onClick={onClick}
       aria-expanded={active}
       className={clsx(
-        'inline-flex min-h-11 max-w-[16rem] items-center gap-2 rounded-xl px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
+        'inline-flex min-h-[44px] max-w-[16rem] items-center gap-2 rounded-xl px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
         active
           ? 'bg-primary/10 text-primary'
           : 'text-text-muted hover:bg-hover-bg hover:text-foreground',
@@ -85,6 +85,7 @@ export default function AgentComposer({ canGenerate, batchSize, onGenerate, agen
   const modelId = usePlaygroundStore((state) => state.modelId);
   const parameters = usePlaygroundStore((state) => state.parameters);
   const prompt = usePlaygroundStore((state) => state.prompt);
+  const recordingSessionId = usePlaygroundStore(state => state.activeSessionId);
   const setPrompt = usePlaygroundStore((state) => state.setPrompt);
   usePlaygroundCatalogRevision();
   const setShowHistoryDrawer = usePlaygroundStore((state) => state.setShowHistoryDrawer);
@@ -196,116 +197,124 @@ export default function AgentComposer({ canGenerate, batchSize, onGenerate, agen
           </div>
         )}
 
-        <div className="px-4 pt-3 md:px-5 md:pt-4">
-          <PromptInput
-            onSubmit={handleSubmit}
-            onOpenReferences={() => togglePanel('reference')}
-          />
-        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end">
+          <div className="min-w-0 pl-4 pr-2 pt-3 sm:col-span-2 sm:pr-4 md:px-5 md:pt-4">
+            <PromptInput
+              onSubmit={handleSubmit}
+              onOpenReferences={() => togglePanel('reference')}
+            />
+          </div>
 
-        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-border-subtle px-2 py-2 md:px-3">
-          <ToolButton
-            active={activePanel === 'output'}
-            icon={OutputIcon}
-            label={outputLabel}
-            onClick={() => togglePanel('output')}
-          />
-          {agent?.active && <ToolButton active={activePanel === 'knowledge'} icon={BookOpen} label={agent.knowledgeSearch ? '知识库已开启' : '知识库'} onClick={() => togglePanel('knowledge')} />}
-          <ToolButton
-            shorten
-            active={activePanel === 'model'}
-            icon={Boxes}
-            label={agent?.active ? (agent.models.find(m => m.api_model_id === agent.model)?.display_name || (agent.modelsLoading ? '加载模型中…' : agent.modelsError ? '模型加载失败' : t('agent.selectSku'))) : model?.displayName || modelId || t('agent.selectSku')}
-            onClick={() => togglePanel('model')}
-          />
-          {agent?.active && <ToolButton
-            active={activePanel === 'companion'}
-            icon={HeartHandshake}
-            label={`陪护技能${agent.companionSkills?.length ? ` ${agent.companionSkills.length}` : ''}`}
-            onClick={() => togglePanel('companion')}
-          />}
-          {agent?.active && <VoiceTranscriptionButton onTranscribed={text => setPrompt([usePlaygroundStore.getState().prompt.trim(), text].filter(Boolean).join('\n'))} />}
-          {!agent?.active && <>
-          <ToolButton
-            active={activePanel === 'method'}
-            icon={mode === 't2i' || mode === 't2v' ? Workflow : Paperclip}
-            label={referenceLabel}
-            onClick={() => togglePanel('method')}
-          />
-          {controls.resolution && (
+          <div className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 overflow-x-auto border-t border-border-subtle px-2 py-2 sm:col-span-1 md:px-3">
             <ToolButton
-              active={activePanel === 'resolution'}
-              icon={Monitor}
-              label={resolutionLabel}
-              onClick={() => togglePanel('resolution')}
+              active={activePanel === 'output'}
+              icon={OutputIcon}
+              label={outputLabel}
+              onClick={() => togglePanel('output')}
             />
-          )}
-          {h3FrameMode && <span className="px-3 text-xs text-text-secondary">比例跟随首帧</span>}
-          {controls.ratio && !h3FrameMode && (
+            {agent?.active && <ToolButton active={activePanel === 'knowledge'} icon={BookOpen} label={agent.knowledgeSearch ? '知识库已开启' : '知识库'} onClick={() => togglePanel('knowledge')} />}
             <ToolButton
-              active={activePanel === 'ratio'}
-              icon={Maximize2}
-              label={controls.ratio}
-              onClick={() => togglePanel('ratio')}
+              shorten
+              active={activePanel === 'model'}
+              icon={Boxes}
+              label={agent?.active ? (agent.models.find(m => m.api_model_id === agent.model)?.display_name || (agent.modelsLoading ? '加载模型中…' : agent.modelsError ? '模型加载失败' : t('agent.selectSku'))) : model?.displayName || modelId || t('agent.selectSku')}
+              onClick={() => togglePanel('model')}
             />
-          )}
-          {controls.supportsSeed && (
+            {agent?.active && <ToolButton
+              active={activePanel === 'companion'}
+              icon={HeartHandshake}
+              label={`陪护技能${agent.companionSkills?.length ? ` ${agent.companionSkills.length}` : ''}`}
+              onClick={() => togglePanel('companion')}
+            />}
+            {agent?.active && <VoiceTranscriptionButton key={recordingSessionId} onTranscribed={text => {
+              const current = usePlaygroundStore.getState();
+              if (current.activeSessionId !== recordingSessionId) return;
+              setPrompt([current.prompt.trim(), text].filter(Boolean).join('\n'));
+            }} />}
+            {!agent?.active && <>
             <ToolButton
-              active={activePanel === 'seed'}
-              icon={Hash}
-              label={controls.seed != null ? `Seed ${String(controls.seed)}` : `Seed ${t('agent.seedRandom')}`}
-              onClick={() => togglePanel('seed')}
+              active={activePanel === 'method'}
+              icon={mode === 't2i' || mode === 't2v' ? Workflow : Paperclip}
+              label={referenceLabel}
+              onClick={() => togglePanel('method')}
             />
-          )}
-          {controls.quality && (
-            <ToolButton active={activePanel === 'quality'} icon={SlidersHorizontal}
-              label={controls.quality} onClick={() => togglePanel('quality')} />
-          )}
-          {controls.audioControl && (
+            {controls.resolution && (
+              <ToolButton
+                active={activePanel === 'resolution'}
+                icon={Monitor}
+                label={resolutionLabel}
+                onClick={() => togglePanel('resolution')}
+              />
+            )}
+            {h3FrameMode && <span className="px-3 text-xs text-text-secondary">比例跟随首帧</span>}
+            {controls.ratio && !h3FrameMode && (
+              <ToolButton
+                active={activePanel === 'ratio'}
+                icon={Maximize2}
+                label={controls.ratio}
+                onClick={() => togglePanel('ratio')}
+              />
+            )}
+            {controls.supportsSeed && (
+              <ToolButton
+                active={activePanel === 'seed'}
+                icon={Hash}
+                label={controls.seed != null ? `Seed ${String(controls.seed)}` : `Seed ${t('agent.seedRandom')}`}
+                onClick={() => togglePanel('seed')}
+              />
+            )}
+            {controls.quality && (
+              <ToolButton active={activePanel === 'quality'} icon={SlidersHorizontal}
+                label={controls.quality} onClick={() => togglePanel('quality')} />
+            )}
+            {controls.audioControl && (
+              <ToolButton
+                active={activePanel === 'audio'}
+                icon={Volume2}
+                label={t(controls.audioValue ? 'parameters.audioOn' : 'parameters.audioOff')}
+                onClick={() => togglePanel('audio')}
+              />
+            )}
             <ToolButton
-              active={activePanel === 'audio'}
-              icon={Volume2}
-              label={t(controls.audioValue ? 'parameters.audioOn' : 'parameters.audioOff')}
-              onClick={() => togglePanel('audio')}
+              active={activePanel === 'batch'}
+              icon={Layers3}
+              label={`×${batchSize}`}
+              onClick={() => togglePanel('batch')}
             />
-          )}
-          <ToolButton
-            active={activePanel === 'batch'}
-            icon={Layers3}
-            label={`×${batchSize}`}
-            onClick={() => togglePanel('batch')}
-          />
-          </>}
-          <ToolButton
-            icon={LayoutTemplate}
-            label={t('sessions.templates')}
-            onClick={() => {
-              setActivePanel(null);
-              setShowTemplateModal(true);
-            }}
-          />
-          <ToolButton
-            icon={History}
-            label={t('sessions.allHistory')}
-            onClick={() => {
-              setActivePanel(null);
-              setShowHistoryDrawer(true);
-            }}
-          />
+            </>}
+            <ToolButton
+              icon={LayoutTemplate}
+              label={t('sessions.templates')}
+              onClick={() => {
+                setActivePanel(null);
+                setShowTemplateModal(true);
+              }}
+            />
+            <ToolButton
+              icon={History}
+              label={t('sessions.allHistory')}
+              onClick={() => {
+                setActivePanel(null);
+                setShowHistoryDrawer(true);
+              }}
+            />
 
-          <span aria-label="字数统计" className="ml-auto whitespace-nowrap font-mono text-[0.625rem] text-text-muted">{prompt.length} 字</span>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={!canGenerate}
-            aria-label={agent?.active ? '发送' : batchSize > 1 ? t('compose.generateBatch', { count: batchSize }) : t('compose.generate')}
-            className="inline-flex shrink-0 min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-accent shadow-[var(--glow-primary)] transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-          >
-            <ArrowUp size={17} aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {agent?.active ? '发送' : batchSize > 1 ? t('compose.generateBatch', { count: batchSize }) : t('compose.generate')}
-            </span>
-          </button>
+            <span aria-label="字数统计" className="ml-auto whitespace-nowrap font-mono text-[0.625rem] text-text-muted">{prompt.length} 字</span>
+          </div>
+          <div className="col-start-2 row-start-1 self-stretch flex items-end py-2 pr-2 sm:row-start-2 sm:items-center sm:border-t sm:border-border-subtle md:pr-3">
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={!canGenerate}
+              aria-label={agent?.active ? '发送' : batchSize > 1 ? t('compose.generateBatch', { count: batchSize }) : t('compose.generate')}
+              className="inline-flex shrink-0 min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-3 text-sm sm:px-4 font-semibold text-on-accent shadow-[var(--glow-primary)] transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+            >
+              <ArrowUp size={17} aria-hidden="true" />
+              <span className="whitespace-nowrap">
+                {agent?.active ? '发送' : batchSize > 1 ? t('compose.generateBatch', { count: batchSize }) : t('compose.generate')}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
       <p className="mx-auto mt-2 max-w-5xl text-center font-mono text-[0.5625rem] text-text-muted">

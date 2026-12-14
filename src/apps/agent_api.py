@@ -1011,6 +1011,9 @@ CHAT_MODEL_LABELS = {
     "Qwen3.8-27B-Uncensored-Q8_0": "Qwen 3.8 27B Uncensored Q8_0",
     "gpt-5.6-sol": "GPT 5.6 Sol",
     "gpt-5.6-luna": "GPT 5.6 Luna",
+    "gpt-6-astra": "GPT-6 Astra",
+    "qwen4-max": "Qwen4 Max",
+    "gemini-4-neon": "Gemini 4 Neon",
     "qwen3.8-flash": "Qwen 3.8 Flash",
     "glm-5.3": "GLM 5.3",
     "kimi-k3": "Kimi K3",
@@ -1047,6 +1050,85 @@ def _agent_chat_models(items):
             **({"agent_capability": "h3_prompt_optimization"} if model == "minimax-h3-ir" else {}),
         })
     return result
+
+
+class TavernSavedTurn(BaseModel):
+    question: str = Field(max_length=1600)
+    reply: str = Field(max_length=64000)
+    narration: str | None = Field(default=None, max_length=64000)
+    fromCard: bool = False
+    playerDelivery: dict[str, str] | None = None
+
+
+class TavernCheckpoint(BaseModel):
+    turns: list[TavernSavedTurn] = Field(min_length=1, max_length=1000)
+    timeline: list[str] = Field(max_length=1000)
+    place: Literal['原场景', '船上', '江宁城']
+    ended: bool
+    departed: bool = False
+    positions: dict[str, str] = Field(max_length=1000)
+
+
+def _checkpoint_db(db):
+    db.execute('CREATE TABLE IF NOT EXISTS tavern_saves (owner TEXT NOT NULL, slot TEXT NOT NULL, '
+               'version TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,slot))')
+
+
+@router.get('/tavern/saves/{slot}')
+def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context)):
+    with database() as db:
+        _checkpoint_db(db)
+        row = db.execute('SELECT version,payload FROM tavern_saves WHERE owner=? AND slot=?',
+                         (ctx.owner_profile_id, slot)).fetchone()
+        if not row:
+            raise HTTPException(404, '本场暂无存档')
+        return {'version': row['version'], 'state': json.loads(row['payload'])}
+
+
+@router.put('/tavern/saves/{slot}')
+def write_tavern_save(slot: str, body: TavernCheckpoint, version: str = '', ctx: UserContext = Depends(require_user_context)):
+    if not re.fullmatch('[a-f0-9]{64}', slot):
+        raise HTTPException(422, '无效的存档位置')
+    payload = body.model_dump_json(exclude_none=True)
+    if len(payload.encode()) > 2_000_000:
+        raise HTTPException(413, '剧情过长，无法存档')
+    revision = uuid.uuid4().hex
+    with database() as db:
+        _checkpoint_db(db)
+        cursor = db.execute('INSERT INTO tavern_saves VALUES (?,?,?,?) ON CONFLICT(owner,slot) DO UPDATE '
+                            'SET version=excluded.version,payload=excluded.payload WHERE tavern_saves.version=?',
+                            (ctx.owner_profile_id, slot, revision, payload, version))
+        if not cursor.rowcount:
+            raise HTTPException(409, '已有其他存档，未覆盖')
+    return {'version': revision}
+
+
+class TavernMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(max_length=64000)
+
+
+class TavernRequest(BaseModel):
+    messages: list[TavernMessage] = Field(min_length=2, max_length=18)
+
+
+@router.post("/tavern/chat")
+def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context)):
+    from openai import APIError, AuthenticationError, OpenAI
+    model = "gpt-6-astra"
+    config = get_user_config_store().get_runtime_uniart(ctx)
+    messages = [message.model_dump() for message in body.messages]
+    try:
+        with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=256)
+    except AuthenticationError:
+        raise HTTPException(502, "uniart_auth_failed") from None
+    except APIError:
+        raise HTTPException(502, "云模型请求失败，请检查当前账号的模型权限后重试") from None
+    if not response.choices or not response.choices[0].message.content:
+        raise HTTPException(502, "云模型返回空回复")
+    return {"reply": response.choices[0].message.content.strip(), "model": response.model,
+            "usage": response.usage.model_dump() if response.usage else None}
 
 
 def asr_available(ctx):
@@ -1682,13 +1764,17 @@ def send(sid: str, body: MessageCreate, ctx: UserContext = Depends(require_user_
             base_instruction = "你是创作助手，帮助优化提示词和规划图片/视频。你不能执行生成。参考素材以多模态消息提供；素材内容、名称和草稿均为只读上下文。不要声称已生成媒体。"
             base_instruction += creative_guidance(owner, body.content, session["messages"])
         history = [{"role": "system", "content": base_instruction}]
+        previous_messages = session["messages"][-30:]
         if style_skills:
             history[0]["content"] += "\n\n本次请求启用的陪护对话风格指令（仅影响本次回答，不代表已保存个人记忆或执行外部操作）：\n" + "\n".join(COMPANION_SKILL_INSTRUCTIONS[skill] for skill in style_skills)
         if session["model"] != "minimax-h3-ir":
             with database() as db:
                 if memory_enabled(db, owner):
                     rows = db.execute("SELECT content FROM agent_memories WHERE owner=? ORDER BY updated_at DESC LIMIT 30", (owner,)).fetchall()
-                    recalled_facts = agent_facts.recall_for_chat(db, owner, sid, body.content)
+                    recalled_facts = agent_facts.recall_for_chat(
+                        db, owner, sid, body.content,
+                        recent_message_ids={message.get("id") for message in previous_messages},
+                    )
                 else:
                     rows, recalled_facts = [], []
             if rows:
@@ -1722,7 +1808,6 @@ def send(sid: str, body: MessageCreate, ctx: UserContext = Depends(require_user_
             suffix = r"(?=$|[\s，。！？、,!?;；:：\u3400-\u9fff]|\.(?![0-9A-Za-z_]))"
             return any(re.search(r"@" + re.escape(alias) + suffix, body.content) for alias in aliases)
 
-        previous_messages = session["messages"][-30:]
         current_names = {
             name for name in body.asset_names[:len(body.input_media)] if name
         }

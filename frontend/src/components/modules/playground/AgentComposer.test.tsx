@@ -5,6 +5,7 @@ import AgentComposer from './AgentComposer';
 import { usePlaygroundStore } from './usePlaygroundStore';
 import { installUniArtCatalog } from './playgroundModels';
 import { normalizePlaygroundSubmission } from './playgroundSubmission';
+import { referenceKey, referenceName } from './referenceMedia';
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 vi.mock('@/lib/api', () => ({ API_URL: 'https://garage.uniart.fun' }));
@@ -43,8 +44,11 @@ it.each([
     expect(state.mediaNames).toEqual(mediaNames);
     expect(state.prompt).toBe(prompt);
     expect(screen.getByRole('button', { name: '移除 Portrait' })).toBeInTheDocument();
-    expect(normalizePlaygroundSubmission(state.mode, state.inputMedia, state.prompt))
-        .toEqual({ mode: expectedMode, inputMedia });
+    const referenceNames = Object.fromEntries(state.inputMedia.map(path => [
+        referenceKey(path), referenceName(path, state.mediaNames, state.history),
+    ]));
+    expect(normalizePlaygroundSubmission(state.mode, state.inputMedia, state.prompt, referenceNames))
+        .toEqual({ mode: expectedMode, inputMedia, prompt });
 });
 
 it('keeps one add button and separates creation methods from media selection', () => {

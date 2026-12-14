@@ -272,9 +272,9 @@ export default function ReferencePromptEditor({ value, labels = EMPTY_LABELS, ca
       ReferenceToken, Placeholder.configure({ placeholder })],
     content: referencePromptDocument(value, initialCandidates, true, allowImplicitMentions),
     editorProps: {
-      attributes: { role: 'textbox', 'aria-label': placeholder, 'aria-multiline': 'true', style: 'outline: none; box-shadow: none;', class: `${expanded ? 'min-h-[280px] max-h-[420px]' : 'min-h-[100px] max-h-[160px]'} overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent text-[0.9375rem] leading-[1.65] text-foreground outline-none focus:outline-none focus:ring-0 [&_p]:m-0 [&_p.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_p.is-editor-empty:first-child::before]:text-text-muted [&_p.is-editor-empty:first-child::before]:float-left [&_p.is-editor-empty:first-child::before]:h-0 [&_p.is-editor-empty:first-child::before]:pointer-events-none` },
+      attributes: { role: 'textbox', 'aria-label': placeholder, 'aria-multiline': 'true', style: 'outline: none; box-shadow: none;', class: `${expanded ? 'min-h-[280px] max-h-[420px]' : 'min-h-[100px] max-h-[160px]'} overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent text-[16px] sm:text-[0.9375rem] leading-[1.65] text-foreground outline-none focus:outline-none focus:ring-0 [&_p]:m-0 [&_p.is-editor-empty:first-child::before]:content-[attr(data-placeholder)] [&_p.is-editor-empty:first-child::before]:text-text-muted [&_p.is-editor-empty:first-child::before]:float-left [&_p.is-editor-empty:first-child::before]:h-0 [&_p.is-editor-empty:first-child::before]:pointer-events-none` },
       handleKeyDown: (_view, event) => {
-        if (event.isComposing) return false;
+        if (event.isComposing || event.keyCode === 229 || _view.composing) return false;
         if (callbacks.current.onSlashKeyDown?.(event)) return true;
         if (callbacks.current.onMentionKeyDown?.(event)) return true;
         if (event.key === 'Escape') { callbacks.current.onMentionChange?.(null); callbacks.current.onSlashChange?.(null); }

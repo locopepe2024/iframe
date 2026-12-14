@@ -22,6 +22,16 @@ it("defaults to confirmed plan and submits no optional skills", async () => {
     fireEvent.click(screen.getByRole("button", {name: "Apply director plan"}));
     expect(confirm).toHaveBeenCalledWith({mode: "plan", skills: []});
 });
+it("allows confirmed v6 after upstream edits without reconfirmation", async () => {
+    getPlan.mockResolvedValue({current_revision: 6, current_stale: true});
+    const confirm = show();
+    await screen.findByText(/将按已确认的拍摄计划生成分镜/);
+    const apply = screen.getByRole("button", {name: "Apply director plan"});
+    expect(apply).toBeEnabled();
+    fireEvent.click(apply);
+    expect(confirm).toHaveBeenCalledWith({mode: "plan", skills: []});
+});
+
 it("warns before replacing shots from the confirmed plan", async () => {
     getPlan.mockResolvedValue({current_revision: 6, current_stale: false});
     const confirm = show(vi.fn(), 3);

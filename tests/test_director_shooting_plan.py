@@ -493,6 +493,40 @@ def test_plan_lineage_ignores_style_changes_but_rejects_director_changes_and_unk
     assert accepted.scenes[0].beats[0].shots[0].prop_ids == ["unknown-prop"]
 
 
+def test_storyboard_character_features_preserve_selected_media(monkeypatch):
+    from types import SimpleNamespace
+
+    pipeline, _ = make_pipeline()
+    variant = SimpleNamespace(id='look-1', media_id='image-1')
+    character = SimpleNamespace(id='person', name='Lead', character_design={
+        'design_revisions': [{'revision': 1, 'design': {
+            'identity': {'features': {'hair': 'black'}},
+            'look': {'features': {'clothing': 'red'}},
+        }}],
+    })
+    monkeypatch.setattr(type(pipeline), '_selected_asset_variant_id', staticmethod(lambda asset, kind: variant.id))
+    monkeypatch.setattr(type(pipeline), '_asset_image_variants', staticmethod(lambda asset, kind: [variant]))
+    item, = pipeline._storyboard_asset_library_context({'characters': [character], 'scenes': [], 'props': []})
+    assert item['selected_variant'] == {'variant_id': 'look-1', 'media_id': 'image-1'}
+    assert item['visual_baseline']['look']['clothing'] == 'red'
+
+
+def test_confirmed_plan_survives_source_update():
+    pipeline, script = make_pipeline()
+    plan = make_plan(pipeline)
+    pipeline.save_director_shooting_plan_draft('film', 1, 0, plan)
+    pipeline.apply_director_shooting_plan('film', plan, 0, 1)
+    snapshot = script.director_shooting_plan_revisions[-1].model_dump()
+    script.source_revision = 2
+    script.original_text += ' 新增一段对白。'
+    assert pipeline.director_shooting_plan_lineage('film')['source_revision'] == 2
+    workflow = pipeline.storyboard_workflow_lineage('film', script.original_text, mode='plan')
+    assert workflow.shooting_plan_revision == 1
+    pipeline.restore_director_shooting_plan_revision('film', 1, script.director_shooting_plan_draft_revision)
+    assert script.director_shooting_plan_draft.source_revision == 1
+    assert script.director_shooting_plan_revisions[-1].model_dump() == snapshot
+
+
 def test_save_confirm_revision_and_restore_do_not_mutate_storyboard_frames():
     pipeline, script = make_pipeline()
     original_frames = [frame.model_dump() for frame in script.frames]

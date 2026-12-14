@@ -220,7 +220,7 @@ interface PlaygroundState {
   addSession: (session: PlaygroundSession) => void;
   updateSession: (session: PlaygroundSession) => void;
   setActiveSession: (sessionId: string) => void;
-  applySessionDraft: (draft: PlaygroundDraft) => void;
+  applySessionDraft: (draft: PlaygroundDraft, sessionId?: string) => void;
   restoreGeneration: (generation: PlaygroundGeneration) => void;
 
   // Actions — templates
@@ -447,7 +447,8 @@ export const usePlaygroundStore = create<PlaygroundState>((set, get) => ({
 
   setActiveSession: (activeSessionId) => set({ activeSessionId, parentGenerationId: null }),
 
-  applySessionDraft: (draft) => set({
+  applySessionDraft: (draft, sessionId) => set({
+    ...(sessionId ? { activeSessionId: sessionId, history: [] } : {}),
     mediaNames: draft.mode === 't2i' ? {} : (draft.media_names || {}),
     mode: draft.mode,
     modelId: draft.model_id,

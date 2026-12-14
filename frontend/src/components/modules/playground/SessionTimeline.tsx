@@ -249,13 +249,33 @@ export default function SessionTimeline({ messages = [], busy = false, error = '
   const sorted = useMemo(() => mergeTimeline(history, messages), [history, messages]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const currentSession = usePlaygroundStore(state => state.activeSessionId);
+
+  useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [currentSession]);
 
   useEffect(() => {
     if (!stickToBottomRef.current) return;
     const element = scrollRef.current;
     if (!element) return;
-    requestAnimationFrame(() => element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' }));
-  }, [history, messages, busy]);
+    const frame = requestAnimationFrame(() => {
+      if (stickToBottomRef.current && element === scrollRef.current) element.scrollTop = element.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [history, messages, busy, currentSession]);
+
+  const hasContent = sorted.length > 0 || busy || !!error;
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, [hasContent, currentSession]);
 
   if (sorted.length === 0 && !busy && !error) {
     return (

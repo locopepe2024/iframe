@@ -297,7 +297,13 @@ def query_timeline(db, owner, query: FactTimelineQuery, now=None, raw_event_limi
         event = dict(row)
         if query.view == "current":
             if event["relation"] in ("correction", "retraction"):
-                amendments.setdefault(event["target_event_id"], event)
+                effective = amendments.get(event["id"], event)
+                target = event["target_event_id"]
+                previous = amendments.get(target)
+                if previous is None or (effective["recorded_at"], effective["created_at"], effective["id"]) > (
+                    previous["recorded_at"], previous["created_at"], previous["id"]
+                ):
+                    amendments[target] = effective
                 continue
             key = (event["category"], event["subject"], event["predicate"])
             if key in seen:
@@ -333,8 +339,8 @@ def _recall_terms(value):
     return terms - _RECALL_STOP_TERMS
 
 
-def recall_for_chat(db, owner, current_session_id, question, limit=5):
-    """Select relevant earlier user reports; no match is safer than broad recall."""
+def recall_for_chat(db, owner, current_session_id, question, limit=5, *, recent_message_ids=None):
+    """Recall earlier reports outside the prompt. Without a window, only recall other sessions."""
     terms = _recall_terms(question[:500])
     if not terms:
         return []
@@ -347,7 +353,11 @@ def recall_for_chat(db, owner, current_session_id, question, limit=5):
     )["events"]
     ranked = []
     for event in events:
-        if event["category"] not in enabled or event["source_session_id"] == current_session_id:
+        if event["category"] not in enabled:
+            continue
+        if event["source_session_id"] == current_session_id and (
+            recent_message_ids is None or event["source_message_id"] in recent_message_ids
+        ):
             continue
         key_overlap = terms & _recall_terms(event["predicate"] + " " + event["value"])
         quote_overlap = terms & _recall_terms(event["source_quote"])

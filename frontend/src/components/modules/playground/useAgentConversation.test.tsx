@@ -13,6 +13,48 @@ afterEach(() => {
     usePlaygroundStore.setState({ prompt: '', inputMedia: [] });
 });
 
+it('clears the previous knowledge query when changing conversations', async () => {
+    mockConversation(Promise.resolve({}));
+    const hook = renderHook(({ id }) => useAgentConversation(true, id), { initialProps: { id: 'session' } });
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => hook.result.current.setKnowledgeQuery('项目 A 的角色设定'));
+    expect(hook.result.current.knowledgeQuery).toBe('项目 A 的角色设定');
+    hook.rerender({ id: 'other' });
+    expect(hook.result.current.knowledgeQuery).toBe('');
+    hook.unmount();
+});
+
+it('keeps both turns when an old poll lands after the second reply within one clock tick', async () => {
+    vi.useFakeTimers();
+    const stale = deferred<unknown>();
+    let reads = 0;
+    let writes = 0;
+    vi.mocked(agentRequest).mockImplementation(async path => {
+        if (path === '/models') return { models: [{ api_model_id: 'chat' }] };
+        if (path === '/playground/session') return ++reads === 1 ? { messages: [], busy_until: 0 } : stale.promise;
+        if (path === '/sessions') return { session: { id: 'chat-session' } };
+        if (path !== '/sessions/chat-session/messages') throw new Error(String(path));
+        writes++;
+        return { user_message: { id: 'user' + writes }, assistant_message: { id: 'reply' + writes } };
+    });
+    const hook = renderHook(() => useAgentConversation(true, 'session'));
+    try {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        usePlaygroundStore.setState({ prompt: '第一轮' });
+        await act(async () => { await hook.result.current.send(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+        expect(reads).toBe(2);
+        usePlaygroundStore.setState({ prompt: '接着上一轮' });
+        await act(async () => { await Promise.all([hook.result.current.send(), hook.result.current.send()]); });
+        await act(async () => { stale.resolve({ messages: [], busy_until: 0 }); });
+        expect(writes).toBe(2);
+        expect(hook.result.current.messages.map(item => item.id)).toEqual(['user1', 'reply1', 'user2', 'reply2']);
+    } finally {
+        hook.unmount();
+        vi.useRealTimers();
+    }
+});
+
 it('sends only enabled companion skill IDs with a chat request', async () => {
     const response = deferred<unknown>();
     mockConversation(response.promise);
@@ -127,6 +169,46 @@ function deferred<T>() {
     const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
     return { promise, resolve, reject };
 }
+
+it.each([30, 60])('isolates sessions during a %is reply and restores pending messages', async seconds => {
+    let finish!: (result: unknown) => void;
+    const reply = new Promise(resolve => { finish = resolve; });
+    const history = { id: 'history', role: 'assistant', content: 'B history' };
+    vi.mocked(agentRequest).mockImplementation(async (path, method) => {
+        if (path === '/models') return { models };
+        if (path.startsWith('/playground/')) return { session: { model: 'gpt-5.6-sol' }, messages: path.endsWith('/B') ? [history] : [], busy_until: 0 };
+        if (path === '/sessions') return { session: { id: 'chat-A' } };
+        if (method === 'POST' && path === '/sessions/chat-A/messages') return reply;
+        throw new Error(path);
+    });
+    const hook = renderHook((id: string) => useAgentConversation(true, id), { initialProps: 'A' });
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    vi.useFakeTimers();
+    try {
+        usePlaygroundStore.setState({ prompt: 'question A' });
+        let sending!: Promise<void>;
+        await act(async () => { sending = hook.result.current.send(); });
+        expect(hook.result.current.busy).toBe(true);
+        hook.rerender('B');
+        await act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); });
+        expect(hook.result.current.busy).toBe(false);
+        expect(hook.result.current.messages).toEqual([history]);
+        hook.rerender('A');
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(hook.result.current.messages.some(message => message.pending && message.content === 'question A')).toBe(true);
+        hook.rerender('B');
+        usePlaygroundStore.setState({ prompt: 'B draft' });
+        await act(async () => {
+            finish({ user_message: { id: 'user-A' }, assistant_message: { id: 'reply-A' } });
+            await sending;
+        });
+        expect(hook.result.current.messages).toEqual([history]);
+        expect(usePlaygroundStore.getState().prompt).toBe('B draft');
+    } finally {
+        hook.unmount();
+        vi.useRealTimers();
+    }
+});
 
 function mockConversation(messageRequest: Promise<unknown>, availableModels = models) {
     vi.mocked(agentRequest).mockImplementation((path, method) => {
