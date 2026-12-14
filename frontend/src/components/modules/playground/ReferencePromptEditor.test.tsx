@@ -2,6 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 import { act, render, waitFor } from "@testing-library/react";
 import ReferencePromptEditor, { referencePromptDocument, type PromptSlashSuggestion, type ReferenceSuggestion } from "./ReferencePromptEditor";
 
+it('does not submit or pick references on a composing Enter, including legacy IME 229', () => {
+  const submit = vi.fn();
+  const mention = vi.fn(() => false);
+  const view = render(<ReferencePromptEditor value="草稿" placeholder="Prompt" onChange={vi.fn()}
+    onSubmit={submit} onMentionKeyDown={mention} />);
+  const textbox = view.getByRole('textbox');
+  for (const options of [{isComposing: true}, {keyCode: 229}]) {
+    textbox.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true, ...options}));
+  }
+  expect(mention).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  textbox.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}));
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
 it("opens another mention directly after four reference tokens", () => {
   let suggestion: ReferenceSuggestion | null = null;
   const view = render(<ReferencePromptEditor value="" placeholder="Prompt" onChange={vi.fn()}

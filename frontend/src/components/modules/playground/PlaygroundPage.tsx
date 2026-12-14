@@ -20,6 +20,8 @@ import {
   type QueuedRequest,
 } from './usePlaygroundStore';
 import { playgroundApi } from '@/lib/api';
+import { useSessionDrafts } from './useSessionDrafts';
+import { isAgentSession, lastPlaygroundSession, rememberPlaygroundView } from './playgroundView';
 import { getDefaultModelForMode, getModelCapabilities, getModelDuration, installUniArtCatalog } from './playgroundModels';
 import { referenceKey, referenceName } from './referenceMedia';
 import { normalizePlaygroundSubmission } from './playgroundSubmission';
@@ -32,9 +34,9 @@ export default function PlaygroundPage() {
 
 function PlaygroundContent() {
   const t = useTranslations('playground');
-  const [chatMode, setChatMode] = useState(false);
-  const [savingDraft, setSavingDraft] = useState(false);
+  const [selectedView, setSelectedView] = useState<{ id: string; agent: boolean } | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
+  const { savingDraft, draftFailed, retryDraft, pending } = useSessionDrafts(sessionReady);
 
   const mode = usePlaygroundStore((state) => state.mode);
   const modelId = usePlaygroundStore((state) => state.modelId);
@@ -47,6 +49,16 @@ function PlaygroundContent() {
   const history = usePlaygroundStore((state) => state.history);
   const sessions = usePlaygroundStore((state) => state.sessions);
   const activeSessionId = usePlaygroundStore((state) => state.activeSessionId);
+  const chatMode = selectedView && selectedView.id === activeSessionId
+    ? selectedView.agent : isAgentSession(activeSessionId);
+  const setChatMode = (agent: boolean) => {
+    if (!activeSessionId) return;
+    rememberPlaygroundView(activeSessionId, agent);
+    setSelectedView({ id: activeSessionId, agent });
+  };
+  useEffect(() => {
+    if (sessionReady && activeSessionId) rememberPlaygroundView(activeSessionId, chatMode);
+  }, [sessionReady, activeSessionId, chatMode]);
   const agent = useAgentConversation(chatMode, activeSessionId);
   const parentGenerationId = usePlaygroundStore((state) => state.parentGenerationId);
   const queue = usePlaygroundStore((state) => state.queue);
@@ -55,7 +67,6 @@ function PlaygroundContent() {
 
   const setTemplates = usePlaygroundStore((state) => state.setTemplates);
   const setSessions = usePlaygroundStore((state) => state.setSessions);
-  const updateSession = usePlaygroundStore((state) => state.updateSession);
   const startGeneration = usePlaygroundStore((state) => state.startGeneration);
   const updateGeneration = usePlaygroundStore((state) => state.updateGeneration);
   const enqueueRequest = usePlaygroundStore((state) => state.enqueueRequest);
@@ -107,7 +118,8 @@ function PlaygroundContent() {
         if (loaded.length === 0) loaded = [toPlaygroundSession(await playgroundApi.createSession())];
         if (cancelled) return;
         setSessions(loaded);
-        await openPlaygroundSession(loaded[0]);
+        const previousId = lastPlaygroundSession();
+        await openPlaygroundSession(loaded.find(item => item.id === previousId) ?? loaded[0]);
         const current = usePlaygroundStore.getState();
         if (!getModelCapabilities(current.modelId).includes(current.mode)) {
           current.setModelId(getDefaultModelForMode(current.mode));
@@ -165,33 +177,6 @@ function PlaygroundContent() {
     pollTimers.current.clear();
   }, []);
 
-  useEffect(() => {
-    if (!activeSessionId || !sessionReady) return;
-    setSavingDraft(true);
-    const timer = setTimeout(async () => {
-      try {
-        const saved = toPlaygroundSession(await playgroundApi.updateSession(activeSessionId, {
-          draft: {
-            mode,
-            model_id: modelId,
-            prompt,
-            negative_prompt: negativePrompt || undefined,
-            input_media: inputMedia,
-            media_names: Object.fromEntries(inputMedia.map((path) => [referenceKey(path), referenceName(path, mediaNames, history)])),
-            parameters,
-            batch_size: batchSize,
-            parent_generation_id: parentGenerationId || undefined,
-          },
-        }));
-        updateSession(saved);
-      } catch (error) {
-        console.error('[Playground] Failed to save session draft:', error);
-      } finally {
-        setSavingDraft(false);
-      }
-    }, 700);
-    return () => { clearTimeout(timer); setSavingDraft(false); };
-  }, [activeSessionId, batchSize, inputMedia, mediaNames, history, mode, modelId, negativePrompt, parameters, parentGenerationId, prompt, sessionReady, updateSession]);
 
   const handleCreateSession = useCallback(async () => {
     try {
@@ -252,7 +237,9 @@ function PlaygroundContent() {
       if (request.sessionId === activeSessionRef.current) startGeneration(generation);
       removeFromQueue(request.id);
       if (generation.status !== 'completed' && generation.status !== 'failed') startPolling(generation.id);
-      setSessions((await playgroundApi.getSessions()).map(toPlaygroundSession));
+      setSessions((await playgroundApi.getSessions()).map(toPlaygroundSession).map(session => ({
+        ...session, draft: pending.get(session.id)?.draft ?? session.draft,
+      })));
     } catch (error) {
       console.error('[Playground] Dispatch failed:', error);
       removeFromQueue(request.id);
@@ -286,13 +273,13 @@ function PlaygroundContent() {
           <span className="font-mono text-[0.625rem] font-medium uppercase tracking-[0.2em] text-text-muted">FREEFORM STUDIO <span className="font-semibold text-primary">· {t('header.eyebrowAccent')}</span></span>
           <div className="flex items-baseline gap-2"><h1 className="truncate font-display text-[1.625rem] font-semibold tracking-tight text-foreground md:text-[2.125rem]">{t('header.title')}</h1><span className="font-mono text-[0.625rem] uppercase tracking-[0.1em] text-text-muted">{t('header.resultsCount', { count: resultCount })}</span></div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-3"><ImageEditorButton />{savingDraft && <span className="hidden text-xs text-text-muted sm:inline">{t('sessions.saving')}</span>}<span className="rounded border border-glass-border bg-glass px-2 py-1 font-mono text-[0.625rem] uppercase tracking-[0.18em] text-text-muted">{chatMode ? 'Agent' : t(outputType === 'image' ? 'mode.outputImage' : 'mode.outputVideo')}</span></div>
+        <div className="flex flex-wrap items-center justify-end gap-3"><ImageEditorButton />{draftFailed && <button type="button" onClick={retryDraft} className="min-h-11 text-sm text-accent">草稿未保存，重试</button>}{savingDraft && <span className="hidden text-xs text-text-muted sm:inline">{t('sessions.saving')}</span>}<span className="rounded border border-glass-border bg-glass px-2 py-1 font-mono text-[0.625rem] uppercase tracking-[0.18em] text-text-muted">{chatMode ? 'Agent' : t(outputType === 'image' ? 'mode.outputImage' : 'mode.outputVideo')}</span></div>
       </header>
 
       <SessionRail compact sessions={sessions} activeSessionId={activeSessionId} onSelect={handleOpenSession} onCreate={handleCreateSession} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <SessionTimeline messages={agent.messages} busy={agent.busy} error={agent.error} onDeleteMessage={agent.removeMessage} />
-        <AgentComposer canGenerate={chatMode ? !!prompt.trim() && !agent.busy && !agent.loading && agent.models.some(m => m.api_model_id === agent.model) : canGenerate} batchSize={batchSize} onGenerate={chatMode ? agent.send : handleGenerate} agent={{ active: chatMode, model: agent.model, models: agent.models, setModel: agent.setModel, modelsLoading: agent.modelsLoading, modelsError: agent.modelsError, reloadModels: agent.reloadModels, companionSkills: agent.companionSkills, toggleCompanionSkill: agent.toggleCompanionSkill, knowledgeSearch: agent.knowledgeSearch, setKnowledgeSearch: agent.setKnowledgeSearch, knowledgeQuery: agent.knowledgeQuery, setKnowledgeQuery: agent.setKnowledgeQuery, liveResearch: agent.liveResearch, setLiveResearch: agent.setLiveResearch, liveResearchAvailable: agent.liveResearchAvailable }} onAgentChange={setChatMode} />
+        <AgentComposer canGenerate={sessionReady && (chatMode ? !!prompt.trim() && !agent.busy && !agent.loading && agent.models.some(m => m.api_model_id === agent.model) : canGenerate)} batchSize={batchSize} onGenerate={chatMode ? agent.send : handleGenerate} agent={{ active: chatMode, model: agent.model, models: agent.models, setModel: agent.setModel, modelsLoading: agent.modelsLoading, modelsError: agent.modelsError, reloadModels: agent.reloadModels, companionSkills: agent.companionSkills, toggleCompanionSkill: agent.toggleCompanionSkill, knowledgeSearch: agent.knowledgeSearch, setKnowledgeSearch: agent.setKnowledgeSearch, knowledgeQuery: agent.knowledgeQuery, setKnowledgeQuery: agent.setKnowledgeQuery, liveResearch: agent.liveResearch, setLiveResearch: agent.setLiveResearch, liveResearchAvailable: agent.liveResearchAvailable }} onAgentChange={setChatMode} />
       </main>
     </div>
   );

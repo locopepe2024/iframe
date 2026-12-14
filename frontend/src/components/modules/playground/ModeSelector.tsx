@@ -27,7 +27,7 @@ export function OutputTypeSelector({ agentActive = false, onAgentChange }: { age
 
   return (
     <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface-inset p-1 atelier-pill-tabs">
-      {onAgentChange && <button type="button" aria-pressed={agentActive} onClick={() => onAgentChange(true)} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${agentActive ? 'bg-surface text-foreground' : 'text-text-muted'}`}>Agent</button>}
+      {onAgentChange && <button type="button" aria-pressed={agentActive} onClick={() => onAgentChange(true)} className={`min-h-[44px] rounded-lg px-3 text-sm font-semibold ${agentActive ? 'bg-surface text-foreground' : 'text-text-muted'}`}>Agent</button>}
       {(['video', 'image'] as const).map((output) => {
         const active = !agentActive && outputType === output;
         return (
@@ -51,7 +51,7 @@ export function OutputTypeSelector({ agentActive = false, onAgentChange }: { age
             }}
             aria-pressed={active}
             className={[
-              'min-h-11 rounded-lg px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
+              'min-h-[44px] rounded-lg px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
               active
                 ? 'bg-surface text-foreground shadow-[0_2px_8px_rgba(0,0,0,0.4)] atelier-pill-tab-active'
                 : 'text-text-muted hover:bg-hover-bg hover:text-foreground',
@@ -88,7 +88,7 @@ export function CreationMethodSelector() {
             onClick={() => setMode(key)}
             aria-pressed={active}
             className={[
-              'min-h-11 flex-1 cursor-pointer rounded-xl px-3 py-2 text-center text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
+              'min-h-[44px] flex-1 cursor-pointer rounded-xl px-3 py-2 text-center text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
               active
                 ? 'bg-surface text-foreground shadow-[0_2px_8px_rgba(0,0,0,0.4)] atelier-pill-tab-active'
                 : 'text-text-muted hover:text-foreground hover:bg-hover-bg',
