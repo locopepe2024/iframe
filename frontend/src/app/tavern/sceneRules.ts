@@ -12,10 +12,11 @@ function grams(s: string) {
     return new Set(Array.from(s.slice(1), (_, i) => s.slice(i, i+2)));
 }
 export function similarity(a: string, b: string) {
-    const x = grams(a.replace(/[^\p{L}\p{N}]/gu, ""));
-    const y = grams(b.replace(/[^\p{L}\p{N}]/gu, ""));
+    const nonAlphanumeric = new RegExp("[^\\p{L}\\p{N}]", "gu");
+    const x = grams(a.replace(nonAlphanumeric, ""));
+    const y = grams(b.replace(nonAlphanumeric, ""));
     let overlap = 0;
-    for (const gram of x) if (y.has(gram)) overlap++;
+    x.forEach(gram => { if (y.has(gram)) overlap++; });
     return x.size && y.size ? overlap / Math.sqrt(x.size * y.size) : Number(a === b);
 }
 export function recall(entries: Entry[], question: string) {

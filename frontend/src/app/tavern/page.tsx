@@ -50,7 +50,7 @@ function travel(place: Place, input: string, name: string) {
 }
 
 function placement(q: string) {
-    const match = /^我把(?:手里的|手中的)?([\p{Script=Han}]{1,8}?)(?:放到|放在|移到)(桌上|窗边|柜台上|椅子上)[。！!]?$/u.exec(q);
+    const match = new RegExp("^我把(?:手里的|手中的)?([\\p{Script=Han}]{1,8}?)(?:放到|放在|移到)(桌上|窗边|柜台上|椅子上)[。！!]?$", "u").exec(q);
     return match ? {item: match[1], location: match[2]} : undefined;
 }
 
