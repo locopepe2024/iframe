@@ -49,10 +49,10 @@ export function AuthorOpening({ onSave }: { onSave: (draft: Opening) => void }) 
         <div className="grid gap-3 py-3">
         <label>剧本版本与场次<input className={field} value={source} onChange={e => {setSource(e.target.value); setDraft(null);}} /></label>
         <label>场次原文<textarea className={field} rows={5} maxLength={12000} value={excerpt} onChange={e => {setExcerpt(e.target.value); setDraft(null);}} /></label>
-        <label>扮演角色<input className={field} value={name} onChange={e => {setName(e.target.value); setDraft(null);}} /></label>
+        <label>AI 扮演的角色<input className={field} value={name} onChange={e => {setName(e.target.value); setDraft(null);}} /></label>
         <button disabled={!source.trim() || !name.trim() || !excerpt.includes(name.trim())} onClick={generate}>生成草稿</button>
         {draft && <>
-            {([["cast","在场人物"],["player","玩家身份"],["greeting","开场对白"]] as const).map(([key,label]) => <label key={key}>{label}<textarea className={field} value={draft[key]} onChange={e => setDraft({...draft,[key]:e.target.value})} /></label>)}
+            {([["cast","在场人物"],["player","我的身份"],["greeting","开场对白"]] as const).map(([key,label]) => <label key={key}>{label}<textarea className={field} value={draft[key]} onChange={e => setDraft({...draft,[key]:e.target.value})} /></label>)}
             {draft.facts.map((fact,i) => <div key={i}><blockquote>{fact.quote}</blockquote><label>角色可知事实 {i+1}<textarea className={field} value={fact.text} onChange={e => setDraft({...draft,facts:draft.facts.map((f,j)=>j===i?{...f,text:e.target.value}:f)})}/></label><button onClick={() => setDraft({...draft,facts:draft.facts.filter((_,j)=>j!==i)})}>移除此条</button></div>)}
             <button disabled={!draft.greeting.trim() || !draft.player.trim() || !draft.cast.trim()} onClick={()=>onSave({...draft,facts:draft.facts.filter(f=>f.text.trim())})}>保存并试玩</button>
         </>}

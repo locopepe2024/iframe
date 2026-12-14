@@ -13,6 +13,7 @@ export function parsePerformance(raw: string) {
 
 export function useDialogueAudio() {
     const generation = useRef(0);
+    const cache = useRef(new Map<string, string>());
     const active = useRef<((status:string)=>void) | null>(null);
     const element = useRef<HTMLAudioElement>(null);
     const [clip, setClip] = useState<{url:string; report:(status:string)=>void} | null>(null);
@@ -35,22 +36,28 @@ export function useDialogueAudio() {
     }
     async function speak(id:number, text:string, voice_id:string, emotion:string | null, log:(state:string)=>void) {
         if (id !== generation.current) return log("interrupted");
-        if (!emotion) return log("invalid_format");
+        const instructions = emotion || "平静";
+        const key = JSON.stringify([voice_id, text, instructions]);
         function report(state:string) {
             if (active.current !== report) return;
             log(state);
             if (state === "playing") setStatus("");
             if (state === "blocked") setStatus("请点播放收听对白。");
-            if (state === "failed") setStatus("音频播放失败。");
+            if (state === "failed") { cache.current.delete(key); setStatus("音频播放失败，请重新播放。"); }
             if (["completed","failed","interrupted","synthesis_failed"].includes(state)) active.current = null;
         }
         active.current = report;
         report("synthesizing");
         setStatus("正在合成对白…");
         try {
-            const {url} = await api.previewVoice({text, voice_id, instructions:emotion});
+            const cached = cache.current.get(key);
+            const url = cached || (await api.previewVoice({text, voice_id, instructions})).url;
             if (active.current !== report) return;
             if (!url) throw new Error("Missing audio");
+            if (!cached) {
+                if (cache.current.size >= 30) cache.current.delete(Array.from(cache.current.keys())[0]);
+                cache.current.set(key, url);
+            }
             setClip({url:getAssetUrl(url), report});
             setStatus("");
             report("ready");
@@ -65,5 +72,9 @@ export function useDialogueAudio() {
         if (!audio || !clip || active.current !== clip.report) return;
         audio.play()?.catch(error => clip.report(error.name === "NotAllowedError" ? "blocked" : "failed"));
     }, [clip]);
-    return {stop, speak, clip, element, status};
+    function clearAudio() {
+        cache.current.clear();
+        stop();
+    }
+    return {stop, clearAudio, speak, clip, element, status};
 }

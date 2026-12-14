@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CloudDownload, CloudUpload } from "lucide-react";
+import { CloudDownload, CloudUpload, Volume2 } from "lucide-react";
 import before from "./1-江灼·交手前.json";
 import after from "./2-江灼·交手后.json";
 import scout from "./3-玄宸阁探子·屋檐密谈.json";
@@ -30,7 +30,7 @@ function deliveryText(delivery: PlayerDelivery) {
         .map(field => field.label + "：" + delivery[field.key]).join("、");
 }
 
-type Turn = { question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
+type Turn = { emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
 type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
@@ -74,9 +74,7 @@ export default function TavernPage() {
     },[]);
     const [scene, setScene] = useState(0);
     const [spoken, setSpoken] = useState(false);
-    const {stop:stopVoice, speak, clip, element, status:voiceStatus} = useDialogueAudio();
-    const asset = [before, after][scene]?.data.extensions.public_character;
-    const voice = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
+    const {stop:stopVoice, clearAudio, speak, clip, element, status:voiceStatus} = useDialogueAudio();
     const [departed,setDeparted] = useState(false);
     const [party,setParty]=useState<{player:string;companion:string}|null>(null);
     useEffect(()=>{
@@ -133,6 +131,13 @@ export default function TavernPage() {
     const card = draft ? {...before.data, name: draft.name, description: "", personality: "",
         scenario: "在场人物：" + draft.cast + "。玩家身份：" + draft.player,
         first_mes: draft.greeting, character_book: {...before.data.character_book, entries: []}} : cards[scene];
+    const matches = Object.entries(characters).filter(([, character]) => character.name === card.name.trim());
+    const asset = draft ? (matches.length === 1 ? matches[0][0] : undefined) : [before, after][scene]?.data.extensions.public_character;
+    const registered = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
+    const voice = registered?.voice_id && registered.name === card.name.trim() ? registered : null;
+    function playLine(text: string, emotion = "平静") {
+        if (voice && !pending) void speak(stopVoice(), text, voice.voice_id, emotion, () => {});
+    }
     const origin = draft?.source || (card.name === "江灼" ? "青溪镇长街" : "屋檐");
     const cast = draft ? draft.cast.split(/[、，,]/) : card.name === "江灼" ? ["江灼", "苏砚"] : [card.name];
     const goal = scene === 1 ? "了解江灼对交手的看法，决定是否离开长街" : "与在场人物交谈，决定去留";
@@ -152,7 +157,7 @@ export default function TavernPage() {
         } catch { setError("浏览器未能保存开场。"); }
     }
     function selectScene(index: number, continuing = false) {
-        stopVoice();
+        clearAudio();
         generation.current++;
         revision.current = "";
         setSyncing(false);
@@ -206,7 +211,7 @@ export default function TavernPage() {
                 positions.current = new Map(Object.entries<string>(state.positions));
                 session.current = "";
                 sequence.current = 0;
-                stopVoice();
+                clearAudio();
                 setDeparted(Boolean(state.departed));
                 setPlace(state.place);
                 setTimeline(state.timeline);
@@ -226,7 +231,7 @@ export default function TavernPage() {
         const q = question.trim();
         if (!q || pending || syncing || ended || owner.current !== playtestPrefix()) return;
         const generation = stopVoice();
-        const wantsVoice = spoken && voice?.name === card.name;
+        const wantsVoice = spoken && !!voice;
         const decideExit = scene === 1 && place === "原场景" && /^(?:江灼[，, ]*)?你走吧[。！!]*$/.test(q) && mode !== "观察";
         const asksLocation = /^(?:这是哪里|这是哪儿|这里是哪里|我们在哪[里儿]|我在哪[里儿])[？?。！!]*$/.test(q);
         const refusedContact = place === "原场景" && turns.some(t => /别碰我|不要碰我|不许碰我/.test(t.reply)
@@ -362,7 +367,7 @@ export default function TavernPage() {
                 scene:snapshot(place,left), ...(left ? {action:{actor:card.name,text:"离开长街"}} : {}),
                 state_delta:left ? {exit:card.name,next_scene:scout.data.creator_notes} : change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
             perform(reply,result.emotion);
-            setTurns(previous => [...previous, {question: q, reply, narration:outcome, messages, lore, playerDelivery}]);
+            setTurns(previous => [...previous, {question: q, reply, emotion:result.emotion || undefined, narration:outcome, messages, lore, playerDelivery}]);
             setQuestion("");
             setDelivery(automaticDelivery);
         } catch (cause) {
@@ -429,9 +434,12 @@ export default function TavernPage() {
         <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
         <a href={directory}>返回故事目录</a>
-        {voice && <label className="block"><input type="checkbox" checked={spoken} onChange={e=>{stopVoice();setSpoken(e.target.checked);}} /> 朗读江灼对白</label>}
+        {voice ? <div className="flex flex-wrap items-center gap-x-3 text-sm">
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event=>{stopVoice();setSpoken(event.target.checked);}} />自动朗读角色对白</label>
+            <button type="button" className="flex min-h-11 items-center gap-1" disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(`你好，我是${voice.name}。`)}><Volume2 size={16} aria-hidden />试听音色</button>
+        </div> : <p className="text-sm text-text-secondary">{card.name}尚未绑定音色</p>}
         {voiceStatus && <p role="status">{voiceStatus}</p>}
-        {clip && <audio ref={element} aria-label="江灼对白" className="w-full" controls src={clip.url} onPlaying={()=>clip.report("playing")} onEnded={()=>clip.report("completed")} onError={()=>clip.report("failed")} />}
+        {clip && <audio ref={element} aria-label={`${card.name}对白`} className="w-full" controls src={clip.url} onPlaying={()=>clip.report("playing")} onEnded={()=>clip.report("completed")} onError={()=>clip.report("failed")} />}
         <details><summary>{snapshot(place).location} · 场景时间线</summary><p>{card.first_mes}</p>{timeline.map((text,i)=><p key={i}>{text}</p>)}</details>
         <p>{ended ? "本场已结束" : goal}</p>
         {party && <p>我：{party.player} · 同行：{party.companion || "无"}</p>}
@@ -453,12 +461,13 @@ export default function TavernPage() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
-            {turns.map(({question: q, reply, narration, fromCard, messages, lore, playerDelivery}, i) => {
+            {turns.map(({question: q, reply, emotion, narration, fromCard, messages, lore, playerDelivery}, i) => {
                 return <article key={i} className="border-t border-glass-border pt-3">
                     <p className="font-medium">{q}</p>
                     {playerDelivery && deliveryText(playerDelivery) && <small className="text-text-secondary">{deliveryText(playerDelivery)}</small>}
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     {reply && <p className="my-2">{card.name}：{reply}</p>}
+                    {reply && voice && <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center" title="播放对白" aria-label={`播放第${i+1}条对白`} disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(reply, emotion)}><Volume2 size={18} aria-hidden /></button>}
                     {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书命中 {lore?.matched ?? 0} 条，注入 {lore?.injected.length ?? 0} 条</summary>
                     {lore?.injected.map(entry => <p key={entry.id}>{entry.content}</p>)}
                     <pre className="whitespace-pre-wrap break-words">{JSON.stringify(messages, null, 2)}</pre>
