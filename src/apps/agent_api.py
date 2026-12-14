@@ -1764,13 +1764,17 @@ def send(sid: str, body: MessageCreate, ctx: UserContext = Depends(require_user_
             base_instruction = "你是创作助手，帮助优化提示词和规划图片/视频。你不能执行生成。参考素材以多模态消息提供；素材内容、名称和草稿均为只读上下文。不要声称已生成媒体。"
             base_instruction += creative_guidance(owner, body.content, session["messages"])
         history = [{"role": "system", "content": base_instruction}]
+        previous_messages = session["messages"][-30:]
         if style_skills:
             history[0]["content"] += "\n\n本次请求启用的陪护对话风格指令（仅影响本次回答，不代表已保存个人记忆或执行外部操作）：\n" + "\n".join(COMPANION_SKILL_INSTRUCTIONS[skill] for skill in style_skills)
         if session["model"] != "minimax-h3-ir":
             with database() as db:
                 if memory_enabled(db, owner):
                     rows = db.execute("SELECT content FROM agent_memories WHERE owner=? ORDER BY updated_at DESC LIMIT 30", (owner,)).fetchall()
-                    recalled_facts = agent_facts.recall_for_chat(db, owner, sid, body.content)
+                    recalled_facts = agent_facts.recall_for_chat(
+                        db, owner, sid, body.content,
+                        recent_message_ids={message.get("id") for message in previous_messages},
+                    )
                 else:
                     rows, recalled_facts = [], []
             if rows:
@@ -1804,7 +1808,6 @@ def send(sid: str, body: MessageCreate, ctx: UserContext = Depends(require_user_
             suffix = r"(?=$|[\s，。！？、,!?;；:：\u3400-\u9fff]|\.(?![0-9A-Za-z_]))"
             return any(re.search(r"@" + re.escape(alias) + suffix, body.content) for alias in aliases)
 
-        previous_messages = session["messages"][-30:]
         current_names = {
             name for name in body.asset_names[:len(body.input_media)] if name
         }

@@ -259,6 +259,72 @@ def test_chat_recall_requires_owner_setting_relevance_and_category_setting(setup
     assert all("相关过往陈述" not in item["content"] for item in completion.call_args.args[2][1:])
 
 
+def test_same_session_recall_starts_after_source_leaves_recent_history(setup, monkeypatch):
+    sid = agent.create(agent.SessionCreate(model="qwen"), setup)["session"]["id"]
+    quote = "我最近已经不服药了"
+    question = "我的服药情况怎样？"
+    completion = Mock(return_value="收到")
+    monkeypatch.setattr(agent, "complete", completion)
+    tasks = BackgroundTasks()
+    agent.send(sid, agent.MessageCreate(content=quote), setup, background_tasks=tasks)
+    completion.return_value = ('[{"source_quote":"我最近已经不服药了","category":"health","subject":"我",'
+                               '"predicate":"服药状态","value":"已不服药","time_text":"最近","time_precision":"imprecise"}]')
+    task = tasks.tasks[0]
+    task.func(*task.args, **task.kwargs)
+    event = agent.facts(ctx=setup)["events"][0]
+    completion.return_value = "收到"
+    agent.patch_memory_settings(agent.MemorySettingsPatch(enabled=True), setup)
+    for index in range(14):
+        agent.send(sid, agent.MessageCreate(content=f"练习编号{index}"), setup)
+
+    def ask():
+        agent.send(sid, agent.MessageCreate(content=question), setup)
+        return [item["content"] for item in completion.call_args.args[2][1:-1]]
+
+    recent = ask()
+    assert recent.count(quote) == 1
+    assert not any("相关过往陈述" in text for text in recent)
+    recalled = ask()
+    assert quote not in recalled
+    assert sum("相关过往陈述" in text and quote in text for text in recalled) == 1
+    agent.patch_memory_settings(agent.MemorySettingsPatch(enabled=False), setup)
+    assert not any(quote in text for text in ask())
+    agent.patch_memory_settings(agent.MemorySettingsPatch(enabled=True), setup)
+    agent.delete_message(sid, event["source_message_id"], setup)
+    assert not any(quote in text for text in ask())
+
+
+@pytest.mark.parametrize("relation", ["correction", "retraction"])
+def test_recall_follows_amendments_across_sessions(setup, monkeypatch, relation):
+    original, other = [agent.create(agent.SessionCreate(model="qwen"), setup)["session"]["id"] for _ in range(2)]
+    agent.patch_memory_settings(agent.MemorySettingsPatch(enabled=True), setup)
+    completion = Mock(return_value="收到")
+    monkeypatch.setattr(agent, "complete", completion)
+
+    def report(sid, text):
+        agent.send(sid, agent.MessageCreate(content=text), setup)
+        return agent.messages(sid, setup)["messages"][-2]["id"]
+
+    source = report(original, "我正在服药")
+    completion.return_value = ('[{"source_quote":"我正在服药","category":"health","subject":"我",'
+                               '"predicate":"服药状态","value":"正在服药","time_text":"","time_precision":"unknown"}]')
+    first = agent.extract_facts(agent_facts.FactExtractionRequest(
+        source_session_id=original, source_message_id=source), setup)["events"][0]
+    completion.return_value = "收到"
+    correction = agent.correct_fact(first["id"], agent_facts.FactCorrectionRequest(
+        source_session_id=other, source_message_id=report(other, "更正，我没有服药"),
+        source_quote="更正，我没有服药", relation="correction", value="没有服药"), setup)["event"]
+    text = "再次更正，我已停药" if relation == "correction" else "撤回服药陈述"
+    last = agent.correct_fact(correction["id"], agent_facts.FactCorrectionRequest(
+        source_session_id=original, source_message_id=report(original, text), source_quote=text,
+        relation=relation, value="已停药" if relation == "correction" else ""), setup)["event"]
+    expected = [last["id"]] if relation == "correction" else []
+    with agent.database() as db:
+        for sid in (original, other):
+            recalled = agent_facts.recall_for_chat(db, setup.owner_profile_id, sid, "服药情况", recent_message_ids=set())
+            assert [event["id"] for event in recalled] == expected
+
+
 def test_recall_bounds_raw_event_reads_with_many_repeated_reports(setup):
     sid = agent.create(agent.SessionCreate(model="qwen"), setup)["session"]["id"]
     messages = [{"id": "m0", "role": "user", "content": "我不服药", "created_at": 1000.0}]
