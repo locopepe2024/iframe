@@ -42,6 +42,42 @@ it("opens a saved letter locally and includes the clue in a follow-up", async ()
     expect(JSON.parse(send.mock.calls[1][1].body).messages.at(-2).content).toContain("桥头见。");
 });
 
+it("renders the current turn's choices without inventing old replies when the topic changes", async () => {
+    const responses = ["他身手不差，凭什么就说是他让着我？", JSON.stringify({line:"去哪儿还没定。", choices:["要不要同行？", "那就此别过。"]}), "走吧。"];
+    for (const reply of responses) send.mockResolvedValueOnce({ok:true, json:async () => ({reply})});
+    render(<TavernPage />);
+    const ask = (value: string) => {
+        fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value}});
+        fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    };
+    ask("他在让你吧？");
+    await screen.findByText(/凭什么就说/);
+    expect(screen.queryByText("他一直在让着你。")).toBeNull();
+    ask("一会你去哪");
+    await screen.findByText("你怎么回应？");
+    fireEvent.click(screen.getByRole("button", {name:"要不要同行？"}));
+    await screen.findByText("已选：要不要同行？");
+    expect(screen.queryByRole("button", {name:"那就此别过。"})).toBeNull();
+    expect(send).toHaveBeenCalledTimes(3);
+});
+
+it("offers a one-click response when the destination is undecided in plain dialogue", async () => {
+    send.mockResolvedValueOnce({ok:true, json:async () => ({reply:"我还没定，先离开这条街，省得再听那些大道理。"})})
+        .mockResolvedValueOnce({ok:true, json:async () => ({reply:"好，一起走吧。"})});
+    render(<TavernPage />);
+    const input = screen.getByLabelText("试玩提问");
+    fireEvent.change(input, {target:{value:"一会你去哪？"}});
+    fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    const option = await screen.findByRole("button", {name:"要不要一起走一段？"});
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, {target:{value:"未发草稿"}});
+    fireEvent.click(option);
+    await screen.findByText("已选：要不要一起走一段？");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(send.mock.calls[1][1].body).messages.at(-1).content).toBe("要不要一起走一段？");
+    expect(screen.getByDisplayValue("未发草稿")).toBeTruthy();
+});
+
 it("retries a failed choice without sending the draft and restores the locked choice", async () => {
     const reply = JSON.stringify({line:"有什么事？", choices:["说明来意", "保持沉默"]});
     send.mockResolvedValueOnce({ok:true, json:async () => ({reply})})
@@ -61,7 +97,11 @@ it("retries a failed choice without sending the draft and restores the locked ch
     page.unmount();
     render(<TavernPage />);
     expect(screen.getByDisplayValue("未发送的草稿")).toBeTruthy();
-    expect((screen.getByText("已选：说明来意") as HTMLButtonElement).disabled).toBe(true);
+    const selected = screen.getByText("已选：说明来意");
+    fireEvent.click(selected);
+    expect(selected.closest("details")?.open).toBe(true);
+    expect(screen.queryByRole("button", {name:"保持沉默"})).toBeNull();
+    expect(screen.queryByRole("group", {name:"剧情选择"})).toBeNull();
     expect(send).toHaveBeenCalledTimes(3);
     expect(JSON.parse(send.mock.calls[2][1].body).messages.at(-1).content).toBe("说明来意");
 });
