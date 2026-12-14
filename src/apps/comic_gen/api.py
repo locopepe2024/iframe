@@ -5049,38 +5049,46 @@ def discard_rich_refinement(script_id: str, frame_id: str, request: RichFrameCan
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.post("/projects/{script_id}/storyboard/refine_batch")
-def refine_storyboard_batch(script_id: str,
+from . import storyboard_events
+
+
+def _batch_project(script_id, operation, user):
+    if operation not in ('initialize', 'refine_batch') or not pipeline.get_script(script_id, user.owner_profile_id):
+        raise HTTPException(404, 'Script or batch not found')
+    return f'shot-batch:{operation}:{script_id}'
+
+
+def _submit_batch(script_id, operation, user, detached):
+    project = _batch_project(script_id, operation, user)
+    generate = pipeline.initialize_batch_generator if operation == 'initialize' else pipeline.refine_batch_generator
+    job = storyboard_events.start_batch(extraction_jobs, user.owner_profile_id, project, operation, lambda: generate(script_id))
+    if detached:
+        return job
+    return storyboard_events.subscribe(extraction_jobs, user.owner_profile_id, project, job['id'], operation, 0)
+
+
+@app.post('/projects/{script_id}/storyboard/refine_batch')
+def refine_storyboard_batch(script_id: str, user: UserContext = Depends(require_studio_user), detached: bool = False):
+    return _submit_batch(script_id, 'refine_batch', user, detached)
+
+
+@app.post('/projects/{script_id}/storyboard/initialize')
+def initialize_storyboard_batch(script_id: str, user: UserContext = Depends(require_studio_user), detached: bool = False):
+    return _submit_batch(script_id, 'initialize', user, detached)
+
+
+@app.get('/projects/{script_id}/storyboard/{operation}/jobs/{job_id}')
+def storyboard_batch_status(script_id: str, operation: str, job_id: str, user: UserContext = Depends(require_studio_user)):
+    return extraction_jobs.get(user.owner_profile_id, _batch_project(script_id, operation, user), job_id)
+
+
+@app.get('/projects/{script_id}/storyboard/{operation}/jobs/{job_id}/events')
+def storyboard_batch_events(script_id: str, operation: str, job_id: str, since_sequence: int = Query(0, ge=0),
+                            last_event_id: int = Header(0, alias='Last-Event-ID', ge=0),
                             user: UserContext = Depends(require_studio_user)):
-    """Phase 2: Batch refine all coarse frames. Streams SSE events."""
-    from fastapi.responses import StreamingResponse
-
-    script = pipeline.get_script(script_id, user.owner_profile_id)
-    if not script:
-        raise HTTPException(status_code=404, detail="Script not found")
-
-    def event_stream():
-        for event_type, data in pipeline.refine_batch_generator(script_id):
-            yield f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
-
-
-@app.post("/projects/{script_id}/storyboard/initialize")
-def initialize_storyboard_batch(script_id: str,
-                                user: UserContext = Depends(require_studio_user)):
-    """Initialize all shots, proposing only missing fields for review."""
-    from fastapi.responses import StreamingResponse
-
-    script = pipeline.get_script(script_id, user.owner_profile_id)
-    if not script:
-        raise HTTPException(status_code=404, detail="Script not found")
-
-    def event_stream():
-        for event_type, data in pipeline.initialize_batch_generator(script_id):
-            yield f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    project = _batch_project(script_id, operation, user)
+    return storyboard_events.subscribe(extraction_jobs, user.owner_profile_id, project, job_id, operation,
+                                       max(since_sequence, last_event_id))
 
 
 @app.post("/projects/{script_id}/generate_storyboard", response_model=Script)

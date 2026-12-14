@@ -720,6 +720,78 @@ export interface LightingData {
     description?: string | null;
 }
 
+export async function runStoryboardBatch(scriptId: string, operation: "initialize" | "refine_batch",
+    onEvent: (event: RefineSSEEvent) => void) {
+    const base = API_URL + "/projects/" + encodeURIComponent(scriptId) + "/storyboard/" + operation;
+    const owner = getApiKeyIdentity();
+    const key = JSON.stringify(["storyboard.batch", owner, base]);
+    let jobId: string | null = null;
+    try { jobId = sessionStorage.getItem(key); } catch {}
+    if (!jobId) {
+        const response = await authenticatedFetch(base + "?detached=true", { method: "POST" });
+        if (!response.ok) throw new Error("Batch submission failed: " + response.status);
+        const job = await response.json();
+        if (typeof job.id !== "string" || !job.id) throw new Error("Missing batch ID");
+        jobId = job.id as string;
+        try { sessionStorage.setItem(key, jobId); } catch {}
+    }
+    const url = base + "/jobs/" + encodeURIComponent(jobId);
+    const finish = () => {
+        try { if (sessionStorage.getItem(key) === jobId) sessionStorage.removeItem(key); } catch {}
+    };
+    const checkOwner = () => {
+        if (owner !== getApiKeyIdentity()) throw new Error("Workspace changed");
+    };
+    const terminal = operation === "initialize" ? "initialize_complete" : "batch_complete";
+    let cursor = 0;
+    for (let attempt = 0; ; attempt++) {
+        checkOwner();
+        if (attempt < 2) {
+            const stream = await authenticatedFetch(url + "/events?since_sequence=" + cursor,
+                { signal: AbortSignal.timeout(90000) }).catch(() => null);
+            const reader = stream?.ok ? stream.body?.getReader() : null;
+            if (reader) {
+                const decoder = new TextDecoder();
+                let buffer = "";
+                try {
+                    read: while (true) {
+                        const chunk = await reader.read().catch(() => null);
+                        if (!chunk || chunk.done) break;
+                        buffer += decoder.decode(chunk.value, { stream: true });
+                        const blocks = buffer.split(/\r?\n\r?\n/);
+                        buffer = blocks.pop() || "";
+                        for (const block of blocks) {
+                            const kind = /^event: *([^\r\n]+)/m.exec(block)?.[1];
+                            if (!kind) continue;
+                            if (kind === terminal || kind === "job_error") break read;
+                            const sequence = Number(/^id: *(\d+)/m.exec(block)?.[1]);
+                            const data = /^data: *(.+)/m.exec(block)?.[1];
+                            if (!data || !Number.isSafeInteger(sequence)) break read;
+                            if (sequence <= cursor) continue;
+                            checkOwner();
+                            onEvent({ ...JSON.parse(data), type: kind });
+                            cursor = sequence;
+                        }
+                    }
+                } finally { await reader.cancel().catch(() => undefined); }
+            }
+        }
+        checkOwner();
+        const response = await authenticatedFetch(url, { cache: "no-store" });
+        if (response.status === 404) finish();
+        if (!response.ok) throw new Error("Batch status unavailable: " + response.status);
+        const job = await response.json();
+        checkOwner();
+        if (job.status !== "running") {
+            finish();
+            if (job.status !== "completed" || !job.result) throw new Error(job.error || "Batch failed");
+            onEvent({ ...job.result, type: terminal });
+            return job.result as { success: number; failed: number };
+        }
+        await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 500 : 5000));
+    }
+}
+
 export interface RefineSSEEvent {
     type: "frame_refine_start" | "frame_refine_complete" | "frame_refine_error" | "batch_complete"
         | "frame_initialize_start" | "frame_initialize_complete" | "frame_initialize_error" | "initialize_complete";
@@ -2609,69 +2681,12 @@ export const api = {
         return response.data;
     },
 
-    /** Schema v2 · Batch refine all frames via SSE stream. */
-    refineBatchFrames: async (
-        scriptId: string,
-        onEvent: (event: RefineSSEEvent) => void,
-    ): Promise<void> => {
-        const response = await authenticatedFetch(`${API_URL}/projects/${scriptId}/storyboard/refine_batch`, {
-            method: "POST",
-        });
-        if (!response.ok) throw new Error("Failed to start batch refine");
-        const reader = response.body?.getReader();
-        if (!reader) return;
-        const decoder = new TextDecoder();
-        let buffer = "";
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
-            let currentEventType = "";
-            for (const line of lines) {
-                if (line.startsWith("event: ")) {
-                    currentEventType = line.slice(7).trim();
-                } else if (line.startsWith("data: ")) {
-                    try {
-                        const data = JSON.parse(line.slice(6));
-                        onEvent({ type: currentEventType as RefineSSEEvent["type"], ...data });
-                    } catch { /* skip malformed lines */ }
-                }
-            }
-        }
+    refineBatchFrames: async (scriptId: string, onEvent: (event: RefineSSEEvent) => void) => {
+        await runStoryboardBatch(scriptId, "refine_batch", onEvent);
     },
 
-    initializeBatchFrames: async (scriptId: string, onEvent: (event: RefineSSEEvent) => void): Promise<{ success: number; failed: number }> => {
-        const response = await authenticatedFetch(`${API_URL}/projects/${scriptId}/storyboard/initialize`, { method: "POST" });
-        if (!response.ok) throw new Error("Failed to initialize storyboard");
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error("Initialization stream is unavailable");
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let eventType = "";
-        let result: { success: number; failed: number } | null = null;
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
-            for (const line of lines) {
-                if (line.startsWith("event: ")) eventType = line.slice(7).trim();
-                else if (line.startsWith("data: ")) {
-                    try {
-                        const event = { type: eventType as RefineSSEEvent["type"], ...JSON.parse(line.slice(6)) };
-                        onEvent(event);
-                        if (event.type === "initialize_complete") result = { success: event.success, failed: event.failed };
-                    }
-                    catch { /* skip malformed event */ }
-                }
-            }
-        }
-        if (!result) throw new Error("Initialization did not report a completion result");
-        return result;
-    },
+    initializeBatchFrames: (scriptId: string, onEvent: (event: RefineSSEEvent) => void) =>
+        runStoryboardBatch(scriptId, "initialize", onEvent),
 
     /** PR-3k · BGM preset catalog for Assembly Mix phase. */
     listBgmPresets: async (): Promise<BgmPreset[]> => {

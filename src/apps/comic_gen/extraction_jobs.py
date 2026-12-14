@@ -54,8 +54,23 @@ class ExtractionJobs:
             if 'duplicate column name' not in str(exc).lower():
                 raise
         db.execute('CREATE INDEX IF NOT EXISTS extraction_owner_project ON jobs(owner, project, fingerprint, created)')
+        db.execute('CREATE TABLE IF NOT EXISTS job_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL)')
+        db.execute('CREATE INDEX IF NOT EXISTS job_events_cursor ON job_events(job_id, sequence)')
+        db.execute('CREATE TRIGGER IF NOT EXISTS purge_job_events AFTER DELETE ON jobs BEGIN DELETE FROM job_events WHERE job_id=OLD.id; END')
         db.execute('CREATE TABLE IF NOT EXISTS storyboard_batches (owner TEXT NOT NULL, project TEXT NOT NULL, fingerprint TEXT NOT NULL, batch_index INTEGER NOT NULL, source_ref TEXT NOT NULL, frames TEXT NOT NULL, PRIMARY KEY(owner, project, fingerprint, batch_index))')
         return db
+
+    def publish_event(self, job_id, kind, payload):
+        with closing(self.connect()) as db, db:
+            db.execute('INSERT INTO job_events(job_id, kind, payload) VALUES (?, ?, ?)',
+                       (job_id, kind, json.dumps(payload, ensure_ascii=False)))
+
+    def read_events(self, owner, project, job_id, cursor):
+        job = self.get(owner, project, job_id)
+        with closing(self.connect()) as db:
+            rows = db.execute('SELECT sequence, kind, payload FROM job_events WHERE job_id=? AND sequence>? ORDER BY sequence LIMIT 100',
+                              (job_id, cursor)).fetchall()
+        return job, rows
 
     def load_batches(self, owner, project, fingerprint):
         with closing(self.connect()) as db:
