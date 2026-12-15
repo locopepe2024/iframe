@@ -61,3 +61,12 @@ it("rejects unsupported changes and caps repeated events", () => {
     expect(characterState([], "江灼", true).traits.independence).toBe(50);
     expect(characterState(Array(3).fill({relationship:{kind:"joy", reason:"庆祝"}}), "江灼").cues).toContain("可主动分享愉快的事情");
 });
+
+it("separates concern about a past encounter from the player's standing", () => {
+    const turn = parsePerformance(JSON.stringify({line:"不知那姑娘如今怎么样了。", emotion:"平静", feeling:"担忧"}));
+    const state = characterState([turn], "江灼");
+    expect(state).toMatchObject({emotion:"平静", feeling:"担忧", trust:45, guard:40, affection:50, memories:[]});
+    expect(relationshipPrompt([turn], "江灼", false).join(" ")).toContain("可关心当事人近况");
+    expect(characterState([turn, {}], "江灼").feeling).toBeUndefined();
+    expect(parsePerformance('{"line":"嗯。","feeling":"constructor"}').feeling).toBeUndefined();
+});

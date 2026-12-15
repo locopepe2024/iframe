@@ -1,4 +1,4 @@
-import { Angry, ChevronDown, Drama, Eye, Flame, Frown, Handshake, Heart, Laugh, Meh, Shield, Smile, Zap } from "lucide-react";
+import { Angry, ChevronDown, Drama, Eye, Flame, Frown, Handshake, Heart, HeartPulse, Laugh, Meh, Shield, Smile, Zap } from "lucide-react";
 import type { stateHistory } from "./relationship";
 
 type Snapshot = ReturnType<typeof stateHistory>["history"][number];
@@ -17,10 +17,13 @@ export function TurnMood({before, after}: {before: Snapshot; after: Snapshot}) {
     const mood = after.emotion || (after.anger > after.joy && after.anger >= 15 ? "愤怒" : after.joy >= 15 ? "高兴" : "");
     const Face = expressions[mood as keyof typeof expressions] ?? Meh;
     const changes = stats.slice(0, 3).filter(({key}) => before[key] !== after[key]);
-    if (!mood && !changes.length && before.anger === after.anger && before.joy === after.joy) return null;
+    if (!mood && !after.feeling && !changes.length && before.anger === after.anger && before.joy === after.joy) return null;
     return <details className="group mb-1 max-w-md text-sm">
         <summary className="flex min-h-[44px] cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 py-1 text-text-secondary [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex items-center gap-1 font-medium"><Face size={17} aria-hidden />{mood || "情绪变化"}</span>
+            {(mood || !after.feeling) && <span className="inline-flex items-center gap-1 font-medium"><Face size={17} aria-hidden />{mood || "情绪变化"}</span>}
+            {after.feeling && <span className="inline-flex items-center gap-1 whitespace-nowrap" title="内在感受">
+                <HeartPulse size={16} aria-hidden />内心{after.feeling}
+            </span>}
             {changes.map(({key, label, Icon}) => {
                 const delta = after[key] - before[key];
                 const favorable = key === "guard" ? delta < 0 : delta > 0;

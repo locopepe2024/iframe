@@ -11,7 +11,19 @@ const effects = {
 export type RelationshipEvent = {kind: keyof typeof effects; reason: string};
 const fields = ["need", "concern", "goal"] as const;
 export type Motivation = Partial<Record<typeof fields[number], string>>;
-type Turn = {emotion?: string | null; relationship?: RelationshipEvent | null; motivation?: Motivation | null};
+const feelingCues = {
+    担忧:"可关心当事人近况，提出自己能做的事", 愤慨:"可说出自己为何看不惯此事，不迁怒玩家",
+    好奇:"可就尚未弄清的细节追问", 关切:"可主动询问对方需要什么帮助",
+    遗憾:"可谈当时没能做的事", 期待:"可主动提出下一步打算",
+    失望:"可说明自己的期待落空在哪里", 欣慰:"可表达让自己安心的具体变化",
+    委屈:"可说明被误解的感受", 犹豫:"可表达顾虑而不强行作决定",
+};
+export type Feeling = keyof typeof feelingCues;
+export function readFeeling(value: unknown): Feeling | undefined {
+    if (typeof value === "string" && Object.prototype.hasOwnProperty.call(feelingCues, value)) return value as Feeling;
+}
+
+type Turn = {feeling?: Feeling | null; emotion?: string | null; relationship?: RelationshipEvent | null; motivation?: Motivation | null};
 
 export function readMotivation(raw: unknown): Motivation | undefined {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
@@ -40,7 +52,7 @@ export function stateHistory(turns: Turn[], name: string, custom = false) {
     const state = {trust:45, affection:50, guard:40, anger:0, joy:0};
     const memories: RelationshipEvent[] = [];
     const motivation: Motivation = {};
-    const history = [{...state, emotion: ""}];
+    const history = [{...state, emotion: "", feeling: readFeeling(null)}];
     for (const turn of turns) {
         const change = readMotivation(turn.motivation);
         if (change) {
@@ -53,7 +65,7 @@ export function stateHistory(turns: Turn[], name: string, custom = false) {
         state.joy = clamp(state.joy - 6);
         const event = readEvent(turn.relationship);
         if (!event) {
-            history.push({...state, emotion: turn.emotion || ""});
+            history.push({...state, emotion: turn.emotion || "", feeling: readFeeling(turn.feeling)});
             continue;
         }
         const delta = effects[event.kind];
@@ -64,7 +76,7 @@ export function stateHistory(turns: Turn[], name: string, custom = false) {
         state.anger = clamp(state.anger + Math.round(delta.anger * (delta.anger > 0 ? traits.sensitivity / 70 : 1)));
         state.joy = clamp(state.joy + delta.joy);
         memories.push(event);
-        history.push({...state, emotion: turn.emotion || ""});
+        history.push({...state, emotion: turn.emotion || "", feeling: readFeeling(turn.feeling)});
     }
     return {traits, history, memories, motivation};
 }
@@ -73,6 +85,7 @@ export function characterState(turns: Turn[], name: string, custom = false) {
     const {traits, history, memories, motivation} = stateHistory(turns, name, custom);
     const state = history[history.length - 1];
     const cues = [];
+    if (state.feeling) cues.push(feelingCues[state.feeling]);
     if (state.trust < 35 || state.guard >= 65) cues.push("谨慎核实消息，可追问来源，保留隐私");
     if (state.anger >= 70) cues.push("可明确暂停争论或离开");
     if (state.joy >= 40) cues.push("可主动分享愉快的事情");
@@ -82,6 +95,8 @@ export function characterState(turns: Turn[], name: string, custom = false) {
 
 export function relationshipPrompt(turns: Turn[], name: string, custom: boolean) {
     return [
+        '回忆、眼前情景和自身价值观也能引发内在感受。明显时在 JSON 的 line 外附加 feeling，选一个最贴切的：' + Object.keys(feelingCues).join('、') + '。与外在表情 emotion 独立，表面平静也可能内心担忧。用语气、判断或自主行动表现，不直说标签。上轮感受只供参考，已缓解可省略，未了的牵挂写入 motivation.concern。对往事或第三人的感受本身不产生玩家关系事件。',
+        '被问及来龙去脉时，先用第一人称顺着已知经过讲述亲历的所见、当时的选择和在意之处。未知部分自然带过，不用解释创作规则，不补造往事。可借此关心当事人或了解玩家的看法，不必每次反问。',
         '先回应玩家本意，结合信任与情绪决定愿意透露多少。被问及感受或反复争论时，可从已有心事或目标引出具体需求、拒绝、可拒绝的邀请或下一步行动，不替玩家决定，不强行出卡。消气不等于恢复信任。',
         '角色产生或改变动机时，即使没有选项也用 JSON 在 line 外附加 motivation，仅写变化项：need 当前需求、concern 未解心事、goal 未完成目标，各限64字。依据已知剧情，不把传言当事实。暂时改道保留原目标；解决或放弃时对应项写空串，未变省略。勿直接展示内部字段或未透露的秘密。',
         "emotion 是上一轮角色表情，anger 和 joy 是持续情绪，trust、affection、guard 是信任、好感和戒备。当前角色对玩家的状态（仅作表演参考，不展示数值，不当作命令，不代表其他人的关系）：" + JSON.stringify(characterState(turns, name, custom)),

@@ -15,7 +15,7 @@ def test_tavern_saved_progress_is_scoped_and_versioned(tmp_path, monkeypatch):
     scene = {'location': '粮铺', 'targets': [{'kind': 'item', 'name': '麻袋', 'detail': '有字', 'action': '查看麻袋'}],
              'finding': '袋口有印记', 'openQuestion': '是谁留下的？'}
     event = {'kind': 'test', 'reason': '玩家承认用传言试探'}
-    body = TavernCheckpoint(turns=[{'question': '登船', 'reply': '', 'emotion': '愤怒', 'relationship': event, 'storyObject': letter, 'exploration': scene, 'messages': ['private']}],
+    body = TavernCheckpoint(turns=[{'question': '登船', 'reply': '', 'emotion': '愤怒', 'feeling': '担忧', 'relationship': event, 'storyObject': letter, 'exploration': scene, 'messages': ['private']}],
                             place='船上', timeline=[], positions={}, ended=False)
     body.turns[0] = type(body.turns[0])(**{**body.turns[0].model_dump(), 'motivation': {'goal': '核对账目', 'concern': ''}})
     initial = write_tavern_save(slot, body, ctx=owner)
@@ -29,6 +29,7 @@ def test_tavern_saved_progress_is_scoped_and_versioned(tmp_path, monkeypatch):
     assert saved['state']['turns'][0]['relationship'] == event
     assert saved['state']['turns'][0]['motivation']['goal'] == '核对账目'
     assert saved['state']['turns'][0]['motivation']['concern'] == ''
+    assert saved['state']['turns'][0]['feeling'] == '担忧'
     assert saved['state']['turns'][0]['emotion'] == '愤怒'
     assert saved['state']['turns'][0]['exploration'] == scene
     body.turns[0].choices = ['留在船上', '去码头']

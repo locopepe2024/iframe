@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { StoryChoiceCard } from "./StoryChoiceCard";
 import { SceneCard, sceneContext, type Exploration } from "./SceneCard";
-import { characterState, stateHistory, relationshipPrompt, type Motivation, type RelationshipEvent } from "./relationship";
+import { characterState, stateHistory, relationshipPrompt, type Feeling, type Motivation, type RelationshipEvent } from "./relationship";
 import { TurnMood } from "./TurnMood";
 import { departureChoices } from "./storyChoices";
 import { CloudDownload, CloudUpload, Volume2 } from "lucide-react";
@@ -36,7 +36,7 @@ function deliveryText(delivery: PlayerDelivery) {
         .map(field => field.label + "：" + delivery[field.key]).join("、");
 }
 
-type Turn = { motivation?: Motivation; relationship?: RelationshipEvent; exploration?: Exploration; storyObject?: StoryObject; choices?: string[]; picked?: boolean; emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
+type Turn = { feeling?: Feeling; motivation?: Motivation; relationship?: RelationshipEvent; exploration?: Exploration; storyObject?: StoryObject; choices?: string[]; picked?: boolean; emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
 type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
@@ -204,7 +204,7 @@ export default function TavernPage() {
             const response = await authenticatedFetch(save ? `${url}?version=${revision.current}` : url, save ? {
                 method: "PUT", headers: {"Content-Type":"application/json"}, signal: AbortSignal.timeout(15000),
                 body: JSON.stringify({place, ended, departed, timeline, positions: Object.fromEntries(positions.current),
-                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, motivation}) => ({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, motivation}))}),
+                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, feeling, motivation}) => ({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, feeling, motivation}))}),
             } : {method: "GET", cache: "no-store", signal: AbortSignal.timeout(15000)});
             if (!current()) return;
             if (!response.ok) {
@@ -316,7 +316,7 @@ export default function TavernPage() {
         const playerDelivery = !option && intent === "对话" ? delivery : undefined;
         const messages = [
             {role: "system", content: [
-                "你是剧中发言者，用第一人称简短作答。江灼是赤焰女，苏砚是雪痕客，两人身份各异。问姓名时直接报自己的名字。玩家说的「我」就是正在和你说话的玩家，「你」就是你扮演的角色。玩家问你对自己的看法时，直接对眼前的玩家说出你的印象。不得添加设定以外的招式、称号或往事。",
+                "你是剧中发言者，用第一人称作答。闲聊简短，讲述亲历时可用几句话展开。江灼是赤焰女，苏砚是雪痕客，两人身份各异。问姓名时直接报自己的名字。玩家说的「我」就是正在和你说话的玩家，「你」就是你扮演的角色。玩家问你对自己的看法时，直接对眼前的玩家说出你的印象。不得添加设定以外的招式、称号或往事。",
                 "你的身份：" + card.name, card.description, card.personality,
                 draft ? "玩家与扮演角色的身份以当前场次为准。" : "黑衣少年苏砚在场。和你说话的是另一位无名玩家。回应玩家刚说的话，line 只写一句完整台词。口头请求只代表意愿。保持角色立场，拒绝以后可以结束话题。旁白另写在 narration，不虚构武器、异象、打斗或威胁。追问时承接上句意思，避免复述。",
                 ...(draft?.facts.map(f => f.text) || []),
@@ -330,7 +330,7 @@ export default function TavernPage() {
                 ...(party ? ["本次试玩的玩家身份与同行设置："+JSON.stringify(party)+"。玩家身份以此为准；同行者与玩家同处一地。"] : []),
                 ...(nextPositions.size ? ["本场已确认的物品位置：" + JSON.stringify(Object.fromEntries(nextPositions))] : []),
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name) || turn.reply.includes(name)))
-                    ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
+                    ? ["先从上下文辨认人物。仅当确实无法判断指谁且影响回答时，才简短追问。"] : []),
                 '普通交流只需自然接话。剧情出现决定、场景变化或物件时返回 JSON，line 是角色的台词，narration 是可选的场景旁白（最多 96 字），choices 是 2 至 3 个不同的玩家回应或行动（每项最多 32 字）。保留本轮要求的 emotion、leave 字段。不要输出界面命令。',
                 '角色有明显表情时用 JSON 附加 emotion（平静、高兴、悲伤、愤怒、害怕、厌恶、惊讶），表示角色而非玩家的此刻情绪。没有明显变化可省略，不要在台词中写数值。',
                 '根据双方最近的对白理解指代。角色邀请、请求或真正在询问玩家意向时，给出 choices，涵盖接受、婉拒或另提办法。反问、寒暄和告别不用凑选项。只提供符合当前情境的行动，不重复上一轮选择，尊重已表达的拒绝。',
@@ -394,7 +394,7 @@ export default function TavernPage() {
                 scene:snapshot(place,left), ...(left ? {action:{actor:card.name,text:"离开长街"}} : {}),
                 state_delta:left ? {exit:card.name,next_scene:scout.data.creator_notes} : change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
             perform(reply,result.emotion);
-            setTurns(previous => [...previous, {question: q, picked: !!option, motivation: result.motivation, relationship: result.relationship, exploration: left ? undefined : result.exploration, storyObject: result.storyObject, choices: left ? undefined : choices, reply, emotion:result.emotion || undefined, narration:outcome, messages, lore, playerDelivery}]);
+            setTurns(previous => [...previous, {question: q, picked: !!option, feeling: result.feeling, motivation: result.motivation, relationship: result.relationship, exploration: left ? undefined : result.exploration, storyObject: result.storyObject, choices: left ? undefined : choices, reply, emotion:result.emotion || undefined, narration:outcome, messages, lore, playerDelivery}]);
             if (!option) setQuestion("");
             if (!option) setDelivery(automaticDelivery);
         } catch (cause) {
