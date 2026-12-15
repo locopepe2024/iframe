@@ -5,6 +5,7 @@ import { StoryChoiceCard } from "./StoryChoiceCard";
 import { SceneCard, sceneContext, type Exploration } from "./SceneCard";
 import { characterState, stateHistory, relationshipPrompt, type Feeling, type Motivation, type RelationshipEvent } from "./relationship";
 import { TurnMood } from "./TurnMood";
+import { VisualCreation } from "./VisualCreation";
 import { departureChoices } from "./storyChoices";
 import { CloudDownload, CloudUpload, Volume2 } from "lucide-react";
 import { StoryObjectCard, type StoryObject } from "./StoryObjectCard";
@@ -79,6 +80,7 @@ export default function TavernPage() {
         if(book && chapter) setDirectory("/interactive-story?"+new URLSearchParams({book,chapter}));
     },[]);
     const [scene, setScene] = useState(0);
+    const [candidates, setCandidates] = useState<Map<object, string[]>>(() => new Map());
     const [spoken, setSpoken] = useState(false);
     const {stop:stopVoice, clearAudio, speak, clip, element, status:voiceStatus} = useDialogueAudio();
     const [departed,setDeparted] = useState(false);
@@ -182,6 +184,7 @@ export default function TavernPage() {
         setPlace("原场景");
         setEnded(false);
         setMode("自动");
+        setCandidates(new Map());
         setTurns([]);
         setQuestion("");
         setDelivery(automaticDelivery);
@@ -497,6 +500,9 @@ export default function TavernPage() {
                     {playerDelivery && deliveryText(playerDelivery) && <small className="text-text-secondary">{deliveryText(playerDelivery)}</small>}
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     {reply && <p className="my-2">{card.name}：{reply}</p>}
+                    {candidates.get(turns[i])?.map(url => <a key={url} href={url} target="_blank" rel="noreferrer" className="my-2 block max-w-md">
+                        <img src={url} alt="本轮候选图" className="max-h-80 rounded object-contain" />
+                    </a>)}
                     {reply && <TurnMood before={moodHistory[i]} after={moodHistory[i+1]} />}
                     <StoryObjectCard key={JSON.stringify([i, q, reply, turns[i].storyObject])} item={turns[i].storyObject} />
                     {turns[i].exploration && <SceneCard scene={turns[i].exploration!} active={i === turns.length - 1 && !ended}
@@ -531,6 +537,9 @@ export default function TavernPage() {
             </details>
         )}
         <div className="flex flex-wrap items-center gap-2 px-4"><select aria-label="输入模式" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>{["自动","对话","动作","观察"].map(m=><option key={m}>{m}</option>)}</select>
+        <VisualCreation key={scene} turns={turns} name={card.name} disabled={pending || syncing} onResult={(turn, url) => {
+            setCandidates(previous => new Map(previous).set(turn, Array.from(new Set([...(previous.get(turn) || []), url]))));
+        }} />
         {departed && <button className="min-h-11 px-2" onClick={()=>selectScene(2,true)}>下一场 · 屋檐密谈</button>}
         {ended ? <button onClick={()=>selectScene(scene)}>重新开始</button> : [place === "船上" ? "前往江宁城" : "观察四周",...(place === "原场景" && scene < 2 ? [scene === 0 ? "见证交手" : "你走吧"] : []),"结束本场"].map(s=><button className="min-h-11 px-1" disabled={pending} key={s} onClick={()=>{setMode("自动");setQuestion(s)}}>{s}</button>)}</div>
         {!ended && <form className="flex shrink-0 gap-2 border-t border-glass-border p-4" onSubmit={e => {
