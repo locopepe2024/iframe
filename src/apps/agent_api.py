@@ -1059,7 +1059,36 @@ class TavernStoryObject(BaseModel):
     body: str = Field(min_length=1, max_length=96)
 
 
+class TavernTarget(BaseModel):
+    kind: Literal['person', 'item', 'place']
+    name: str = Field(min_length=1, max_length=24)
+    detail: str = Field(max_length=32)
+    action: str = Field(min_length=1, max_length=32)
+
+
+class TavernExploration(BaseModel):
+    location: str = Field(min_length=1, max_length=24)
+    targets: list[TavernTarget] = Field(max_length=3)
+    finding: str | None = Field(default=None, max_length=64)
+    openQuestion: str | None = Field(default=None, max_length=64)
+
+
+class TavernRelationshipEvent(BaseModel):
+    kind: Literal['test', 'promise_kept', 'promise_broken', 'respect', 'pressure', 'joy', 'apology']
+    reason: str = Field(min_length=1, max_length=64)
+
+
+class TavernMotivation(BaseModel):
+    need: str | None = Field(default=None, max_length=64)
+    concern: str | None = Field(default=None, max_length=64)
+    goal: str | None = Field(default=None, max_length=64)
+
+
 class TavernSavedTurn(BaseModel):
+    motivation: TavernMotivation | None = None
+    emotion: Literal['平静', '高兴', '悲伤', '愤怒', '害怕', '厌恶', '惊讶'] | None = None
+    relationship: TavernRelationshipEvent | None = None
+    exploration: TavernExploration | None = None
     storyObject: TavernStoryObject | None = None
     choices: list[Annotated[str, Field(min_length=1, max_length=32)]] | None = Field(default=None, min_length=2, max_length=3)
     picked: bool = False
@@ -1130,7 +1159,7 @@ def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_con
     messages = [message.model_dump() for message in body.messages]
     try:
         with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
-            response = client.chat.completions.create(model=model, messages=messages, max_tokens=256)
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=512)
     except AuthenticationError:
         raise HTTPException(502, "uniart_auth_failed") from None
     except APIError:

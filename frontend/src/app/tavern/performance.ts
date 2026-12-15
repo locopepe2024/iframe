@@ -1,4 +1,6 @@
 import { storyChoices } from "./storyChoices";
+import { readExploration } from "./SceneCard";
+import { readEvent, readMotivation } from "./relationship";
 import { readStoryObject } from "./StoryObjectCard";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
@@ -11,11 +13,17 @@ export function parsePerformance(raw: string) {
     if (typeof data?.line !== "string" || !data.line.trim()) throw new Error("Missing dialogue");
     const emotion = ["平静","高兴","悲伤","愤怒","害怕","厌恶","惊讶"].includes(data.emotion) ? data.emotion : null;
     const choices = storyChoices(data.choices);
+    const exploration = readExploration(data.exploration);
+    const relationship = readEvent(data.relationship);
+    const motivation = readMotivation(data.motivation);
     const storyObject = readStoryObject(data.storyObject);
     const narration = typeof data.narration === "string" ? data.narration.trim() : "";
     return {
         reply: data.line.trim(), emotion, leave: data.leave === true,
         ...(narration && narration.length <= 96 && narration !== data.line.trim() ? {narration} : {}),
+        ...(relationship ? {relationship} : {}),
+        ...(motivation ? {motivation} : {}),
+        ...(exploration ? {exploration} : {}),
         ...(storyObject ? {storyObject} : {}),
         ...(choices ? {choices} : {}),
     };

@@ -61,6 +61,56 @@ it("renders the current turn's choices without inventing old replies when the to
     expect(send).toHaveBeenCalledTimes(3);
 });
 
+it("shows the character's expression and actual relationship changes under the original line", async () => {
+    const reply = JSON.stringify({line:"你是在试探我？", emotion:"愤怒", relationship:{kind:"test", reason:"玩家承认试探"}});
+    send.mockResolvedValueOnce({ok:true, json:async () => ({reply})})
+        .mockResolvedValueOnce({ok:true, json:async () => ({reply:"先让我想想。"})});
+    const page = render(<TavernPage />);
+    const ask = (value: string) => {
+        fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value}});
+        fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    };
+    ask("刚才是在试探你");
+    await screen.findByText("信任 −13");
+    ask("我明白了");
+    await screen.findByText(/先让我想想/);
+    expect(JSON.parse(send.mock.calls[1][1].body).messages[0].content).toContain('"emotion":"愤怒"');
+    page.unmount();
+    render(<TavernPage />);
+    const delta = screen.getByText("信任 −13");
+    expect(delta.closest("article")?.textContent).toContain("愤怒");
+    expect(screen.getAllByText("信任 −13")).toHaveLength(1);
+    fireEvent.click(delta);
+    expect(delta.closest("details")?.open).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("investigates an object once, restores its finding and keeps the next scene in context", async () => {
+    const targets = [{kind:"item", name:"麻袋", detail:"袋角有字", action:"观察麻袋上的标记"}];
+    const replies = [
+        {line:"留意袋角。", exploration:{location:"粮铺", targets}},
+        {line:"这字有些眼熟。", exploration:{location:"粮铺", finding:"袋角印着江字", openQuestion:"谁送来的？", targets:[]}},
+        {line:"问问掌柜吧。"},
+    ];
+    for (const reply of replies) send.mockResolvedValueOnce({ok:true, json:async () => ({reply:JSON.stringify(reply)})});
+    const page = render(<TavernPage />);
+    const ask = (value: string) => {
+        fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value}});
+        fireEvent.click(screen.getByRole("button", {name:"发送"}));
+    };
+    ask("往粮铺那边走。");
+    fireEvent.click(await screen.findByRole("button", {name:"观察麻袋上的标记"}));
+    await screen.findByText("袋角印着江字");
+    page.unmount();
+    render(<TavernPage />);
+    expect(screen.getAllByText("观察麻袋上的标记")).toHaveLength(1);
+    expect(screen.queryByRole("button", {name:"观察麻袋上的标记"})).toBeNull();
+    ask("谁送来的？");
+    await screen.findByText(/问问掌柜吧/);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(send.mock.calls[2][1].body).messages[0].content).toContain("袋角印着江字");
+});
+
 it("carries the chosen destination and its surroundings into the next turn after reload", async () => {
     const replies = [
         JSON.stringify({line:"往哪边走由你挑。", choices:["往粮铺那边走。", "沿长街往另一头走。"]}),

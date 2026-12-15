@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { StoryChoiceCard } from "./StoryChoiceCard";
+import { SceneCard, sceneContext, type Exploration } from "./SceneCard";
+import { characterState, stateHistory, relationshipPrompt, type Motivation, type RelationshipEvent } from "./relationship";
+import { TurnMood } from "./TurnMood";
 import { departureChoices } from "./storyChoices";
 import { CloudDownload, CloudUpload, Volume2 } from "lucide-react";
 import { StoryObjectCard, type StoryObject } from "./StoryObjectCard";
@@ -33,7 +36,7 @@ function deliveryText(delivery: PlayerDelivery) {
         .map(field => field.label + "：" + delivery[field.key]).join("、");
 }
 
-type Turn = { storyObject?: StoryObject; choices?: string[]; picked?: boolean; emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
+type Turn = { motivation?: Motivation; relationship?: RelationshipEvent; exploration?: Exploration; storyObject?: StoryObject; choices?: string[]; picked?: boolean; emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
 type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
@@ -134,6 +137,7 @@ export default function TavernPage() {
     const card = draft ? {...before.data, name: draft.name, description: "", personality: "",
         scenario: "在场人物：" + draft.cast + "。玩家身份：" + draft.player,
         first_mes: draft.greeting, character_book: {...before.data.character_book, entries: []}} : cards[scene];
+    const {history: moodHistory} = stateHistory(turns, card.name, !!draft);
     const matches = Object.entries(characters).filter(([, character]) => character.name === card.name.trim());
     const asset = draft ? (matches.length === 1 ? matches[0][0] : undefined) : [before, after][scene]?.data.extensions.public_character;
     const registered = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
@@ -200,7 +204,7 @@ export default function TavernPage() {
             const response = await authenticatedFetch(save ? `${url}?version=${revision.current}` : url, save ? {
                 method: "PUT", headers: {"Content-Type":"application/json"}, signal: AbortSignal.timeout(15000),
                 body: JSON.stringify({place, ended, departed, timeline, positions: Object.fromEntries(positions.current),
-                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject}) => ({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject}))}),
+                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, motivation}) => ({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, motivation}))}),
             } : {method: "GET", cache: "no-store", signal: AbortSignal.timeout(15000)});
             if (!current()) return;
             if (!response.ok) {
@@ -231,7 +235,8 @@ export default function TavernPage() {
         }
     }
     async function send(option?: string) {
-        if (option && !turns.at(-1)?.choices?.includes(option)) return;
+        const target = option && turns.at(-1)?.exploration?.targets.find(item => item.action === option);
+        if (option && !target && !turns.at(-1)?.choices?.includes(option)) return;
         const q = (option ?? question).trim();
         const modeForTurn = option ? "自动" : mode;
         if (!q || pending || syncing || ended || owner.current !== playtestPrefix()) return;
@@ -277,7 +282,7 @@ export default function TavernPage() {
             return;
         }
         const finish = q === "结束本场";
-        const move = asksLocation ? {place, text:`你现在的位置是${snapshot(place).location}。`} :
+        const move = target ? undefined : asksLocation ? {place, text:`你现在的位置是${snapshot(place).location}。`} :
             refusedContact ? {place, text:`${card.name}避开了，你没有碰到她。`} :
             finish ? {place, text:"本场已结束。"} : (!draft && card.name === "江灼" && (place !== "原场景" || intent === "动作") ? travel(place, q, card.name) : undefined)
             || (intent === "观察" ? {place,text:snapshot(place).scene_text} : undefined);
@@ -292,7 +297,7 @@ export default function TavernPage() {
             if (!option) setDelivery(automaticDelivery);
             return;
         }
-        const identity = party && /^(那)?我是谁[？?。]*$/.test(q) ? "你是"+party.player+"。" : draft ? undefined : identityReply(q, card.name);
+        const identity = target ? undefined : party && /^(那)?我是谁[？?。]*$/.test(q) ? "你是"+party.player+"。" : draft ? undefined : identityReply(q, card.name);
         if (identity) {
             record({source: "card", status: "ok", reply: identity, dialogue:{speaker:card.name,text:identity}});
             perform(identity,"平静");
@@ -327,8 +332,15 @@ export default function TavernPage() {
                 ...(/[她他]/.test(q) && !["江灼", "苏砚", "雪痕客", "赤焰女"].some(name => q.includes(name) || turns.slice(-2).some(turn => turn.question.includes(name) || turn.reply.includes(name)))
                     ? ["本轮玩家没有点名。此轮只用一句问话请玩家说清指谁。"] : []),
                 '普通交流只需自然接话。剧情出现决定、场景变化或物件时返回 JSON，line 是角色的台词，narration 是可选的场景旁白（最多 96 字），choices 是 2 至 3 个不同的玩家回应或行动（每项最多 32 字）。保留本轮要求的 emotion、leave 字段。不要输出界面命令。',
+                '角色有明显表情时用 JSON 附加 emotion（平静、高兴、悲伤、愤怒、害怕、厌恶、惊讶），表示角色而非玩家的此刻情绪。没有明显变化可省略，不要在台词中写数值。',
                 '根据双方最近的对白理解指代。角色邀请、请求或真正在询问玩家意向时，给出 choices，涵盖接受、婉拒或另提办法。反问、寒暄和告别不用凑选项。只提供符合当前情境的行动，不重复上一轮选择，尊重已表达的拒绝。',
                 '玩家明确选定目的地或采取行动时，先写行动的直接结果。若目的地在近处且可到达，用 narration 写到达后能看到或听到的具体细节，再给一句角色回应和能探索这些细节的 choices。不要停在“走吧”。仅询问去向或提议同行不算出发，未确认的同行者不随行。不得代替玩家作出下一步决定，服从世界书和既有场景限制。',
+                '玩家选定可到达的地点时本轮直接抵达，不再要求确认。narration 用第三人称客观描述，不用我或你。line 只写角色在行动完成后说的话，已抵达不再说出发。',
+                '到达或调查后如有可探索目标，优先返回 exploration 而非 choices。格式：{"location":"当前地点","targets":[{"kind":"person","name":"人物名","detail":"可见细节","action":"询问具体问题"}]}。kind 只能为 person、item、place。给 1 至 3 个真实在场、互不重复的目标，地点和名称各至多 24 字，细节和行动各至多 32 字。行动需明确包含对象，不替玩家执行。',
+                '调查要回应具体对象，不复述全景。用 exploration.finding 记录本次新发现，openQuestion 记录尚未解决的问题，各至多 64 字。已查明的内容不重复调查，没有新信息时明确说明，不捏造线索。目标可以为空数组。',
+                ...sceneContext(turns),
+                ...relationshipPrompt(turns, card.name, !!draft),
+                ...(target ? ['玩家已选定目标：' + JSON.stringify(target)] : []),
                 ...(turns.length >= 3 && turns.slice(-3).every(turn => !turn.narration && !turn.choices?.length && !turn.storyObject) ? [
                     '最近几轮只有对白。若话题停滞且玩家没有告别或拒绝，结合当前地点或未解决的线索，给出一个可留意的小变化和可选行动。玩家有明确问题时先回答，不强行插入事件。',
                 ] : []),
@@ -346,7 +358,7 @@ export default function TavernPage() {
             }),
             {role: "user", content: modelQuestion(q)},
         ];
-        const request = {messages, model: "gpt-6-astra", max_tokens: 256};
+        const request = {messages, model: "gpt-6-astra", max_tokens: 512};
         const trace = {source: "model", request, playerDelivery, hits: hits.map(entry => entry.id), injectedIds: lore.injected.map(entry => entry.id)};
         record({...trace, status: "pending"});
         try {
@@ -371,7 +383,7 @@ export default function TavernPage() {
             const result = {...data, ...parsePerformance(data.reply)};
             const reply = result.reply?.trim();
             if (!reply) throw new Error("Empty reply");
-            const choices = result.choices ?? departureChoices(q, reply);
+            const choices = result.exploration?.targets.length ? undefined : result.choices ?? departureChoices(q, reply);
             if (activeSession !== session.current || owner.current !== playtestPrefix()) return;
             positions.current = nextPositions;
             const left = decideExit && result.leave && !/不走|不离开|不打算走|偏要留下/.test(reply);
@@ -385,7 +397,7 @@ export default function TavernPage() {
                 scene:snapshot(place,left), ...(left ? {action:{actor:card.name,text:"离开长街"}} : {}),
                 state_delta:left ? {exit:card.name,next_scene:scout.data.creator_notes} : change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
             perform(reply,result.emotion);
-            setTurns(previous => [...previous, {question: q, picked: !!option, storyObject: result.storyObject, choices: left ? undefined : choices, reply, emotion:result.emotion || undefined, narration:outcome, messages, lore, playerDelivery}]);
+            setTurns(previous => [...previous, {question: q, picked: !!option, motivation: result.motivation, relationship: result.relationship, exploration: left ? undefined : result.exploration, storyObject: result.storyObject, choices: left ? undefined : choices, reply, emotion:result.emotion || undefined, narration:outcome, messages, lore, playerDelivery}]);
             if (!option) setQuestion("");
             if (!option) setDelivery(automaticDelivery);
         } catch (cause) {
@@ -479,13 +491,19 @@ export default function TavernPage() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
+            {debug && <details className="text-sm text-text-secondary"><summary className="cursor-pointer py-3">{card.name} · 对玩家的状态</summary>
+                <pre className="whitespace-pre-wrap break-words">{JSON.stringify(characterState(turns, card.name, !!draft), null, 2)}</pre>
+            </details>}
             {turns.map(({question: q, reply, emotion, narration, fromCard, messages, lore, playerDelivery}, i) => {
                 return <article key={i} className="border-t border-glass-border pt-3">
-                    <p className="font-medium">{q}</p>
+                    {!(turns[i].picked && turns[i-1]?.choices?.includes(q)) && <p className="font-medium">{q}</p>}
                     {playerDelivery && deliveryText(playerDelivery) && <small className="text-text-secondary">{deliveryText(playerDelivery)}</small>}
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     {reply && <p className="my-2">{card.name}：{reply}</p>}
+                    {reply && <TurnMood before={moodHistory[i]} after={moodHistory[i+1]} />}
                     <StoryObjectCard key={JSON.stringify([i, q, reply, turns[i].storyObject])} item={turns[i].storyObject} />
+                    {turns[i].exploration && <SceneCard scene={turns[i].exploration!} active={i === turns.length - 1 && !ended}
+                        disabled={pending || syncing} onChoose={label => void send(label)} />}
                     {turns[i].choices?.length ? <StoryChoiceCard choices={turns[i].choices!}
                         active={i === turns.length - 1 && !ended} disabled={pending || syncing}
                         selected={turns[i+1]?.picked ? turns[i+1].question : undefined}
