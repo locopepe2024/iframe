@@ -1,3 +1,4 @@
+import { normalizeDuration, normalizeParams } from "@/components/modules/playground/playgroundModels";
 import { useEffect, useRef, useState } from "react";
 import { Film, ImagePlus, Save, X } from "lucide-react";
 import { api, playgroundApi, type PlaygroundGenerationResponse, type UniArtCatalogModelResponse } from "@/lib/api";
@@ -6,6 +7,13 @@ import ReferenceMaterialBrowser from "@/components/shared/ReferenceMaterialBrows
 
 import { matchReferences, validateReferences, workspaceConstraints, type TavernReference as Reference, type VisualSelection } from "./workspaceReferences";
 type Generation = PlaygroundGenerationResponse;
+export function referenceKind(path: string) {
+    const clean = path.split(/[?#]/)[0];
+    if (/\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(clean)) return "video";
+    if (/\.(mp3|wav|m4a|aac|flac|ogg)$/i.test(clean)) return "audio";
+    return "image";
+}
+
 export function mediaMode(video: boolean, count: number) {
     if (video) return count > 1 ? "r2v" : count ? "i2v" : "t2v";
     return count ? "i2i" : "t2i";
@@ -30,8 +38,30 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
     const [error, setError] = useState("");
     const [review, setReview] = useState("");
     const lock = useRef(false);
-    const mode = mediaMode(video, refs.length);
-    const eligible = models.filter(item => item.capabilities.includes(mode) && (!refs.length || (item.inputs?.reference_images?.max ?? 1) >= refs.length));
+    const [preferredMode, setPreferredMode] = useState<ReturnType<typeof mediaMode> | "auto">("auto");
+    const mixed = refs.some(item => referenceKind(item.path) !== "image");
+    const automatic = video && mixed ? "r2v" : mediaMode(video, refs.length);
+    const mode = preferredMode === "auto" ? automatic : preferredMode;
+    const modeNames = {t2i:"文生图", i2i:"参考生图", t2v:"文生视频", i2v:"首帧视频", r2v:"全能参考"};
+    const textOnly = mode === "t2i" || mode === "t2v";
+    const activeRefs = textOnly ? [] : refs;
+    const mediaError = !textOnly && mixed && mode !== "r2v" ? "视频和音频素材仅支持全能参考。"
+        : mode === "r2v" && refs.length && refs.every(item => referenceKind(item.path) === "audio") ? "请同时选择图片或视频。"
+        : !textOnly && !refs.length ? "请选择参考图片。"
+        : mode === "i2v" && refs.length !== 1 ? "首帧视频只接受一张图片，请移除多余图片或选择全能参考。" : "";
+    const counts = {image:0, video:0, audio:0};
+    for (const item of activeRefs) counts[referenceKind(item.path)]++;
+    const eligible = models.filter(item => {
+        const limits = item.inputs as Record<string, {min?:number; max?:number}> | undefined;
+        if (!item.capabilities.includes(mode)) return false;
+        if (textOnly) return true;
+        const supports = (count: number, limit?: {min?:number; max?:number}) =>
+            count >= (limit?.min ?? 0) && (limit?.max == null || count <= limit.max);
+        return supports(counts.image, limits?.reference_images)
+            && (!counts.video || !!limits?.reference_videos) && supports(counts.video, limits?.reference_videos)
+            && (!counts.audio || !!(limits?.reference_audios ?? limits?.reference_audio))
+            && supports(counts.audio, limits?.reference_audios ?? limits?.reference_audio);
+    });
     const model = eligible.find(item => item.id === selected) || eligible[0];
     const [choices, setChoices] = useState<Record<string, Record<string, string>>>({});
     const [direction, setDirection] = useState<Record<string, string>>({});
@@ -48,16 +78,21 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
         parameters[key] = values.includes(current) ? current : values.includes(fallback) ? fallback : values[0];
         fields.push({key, label, values});
     }
-    const specs = model?.params as Record<string, {options?: string[]; default?: string}> | undefined;
+    const specs = normalizeParams(model?.params);
     if (video) addField("resolution", "分辨率", specs?.resolution);
     else {
-        addField("size", "尺寸", specs?.size);
+        addField("size", "分辨率", specs?.size ?? specs?.resolution);
         addField("quality", "画质", specs?.quality);
     }
-    addField("aspect_ratio", "画幅", specs?.aspect_ratio ?? specs?.ratio);
-    const duration = model?.duration;
+    const ratios = specs?.ratiosByResolution?.[String(parameters.resolution ?? parameters.size)];
+    addField("aspect_ratio", "画幅", ratios?.length ? {...specs?.ratio, options: ratios} : specs?.ratio);
+    const duration = normalizeDuration(model?.duration);
     if (video && duration) {
-        const values = duration.type === "fixed" ? [duration.value] : duration.options ?? [];
+        const values = duration.type === "fixed" ? [duration.value]
+            : duration.type === "buttons" ? duration.options
+            : duration.step > 0 && duration.max >= duration.min && (duration.max - duration.min) / duration.step < 1000
+                ? Array.from({length: Math.floor((duration.max - duration.min) / duration.step) + 1}, (_, index) => duration.min + index * duration.step)
+                : [];
         const seconds = values.map(Number).filter(value => Number.isFinite(value) && value > 0);
         addField("duration", "时长（秒）", {options:seconds.map(String), default:String(duration.type === "fixed" ? duration.value : duration.default ?? "")});
         if (parameters.duration) parameters.duration = Number(parameters.duration);
@@ -69,11 +104,13 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
         ...(video ? [["运镜", "固定机位", "缓慢推进", "拉远", "横移", "跟拍"]] : []),
     ];
     const instructions = framing.map(([label]) => direction[label] && label + "：" + direction[label]).filter(Boolean).join("，");
-    const constraints = workspaceConstraints(workspace, refs);
+    const constraints = workspaceConstraints(workspace, activeRefs);
+    const bindings = activeRefs.map((_, index) => "ref" + (index + 1));
+    const referencePrompt = bindings.map((name, index) => "@" + name + " " + activeRefs[index].label).join("，");
     const request = {
-        mode, model_id: model?.id, prompt: [prompt.trim(), instructions, constraints.positive].filter(Boolean).join("\n"), batch_size: 1,
+        mode, model_id: model?.id, prompt: [prompt.trim(), instructions, constraints.positive, referencePrompt].filter(Boolean).join("\n"), batch_size: 1,
         ...(constraints.negative ? {negative_prompt: constraints.negative} : {}),
-        input_media: refs.map(item => item.path), media_names: Object.fromEntries(refs.map(item => [item.path, item.label])),
+        input_media: activeRefs.map(item => item.path), media_names: Object.fromEntries(activeRefs.map((item, index) => [item.path, bindings[index]])),
         parameters,
     };
     const fingerprint = JSON.stringify(request);
@@ -118,16 +155,16 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
         if (dialog.current && !dialog.current.open) dialog.current.showModal();
     }
     async function submit() {
-        if (!model || incomplete || !request.prompt || lock.current) return;
+        if (!model || !!mediaError || incomplete || !request.prompt || lock.current) return;
         if (review !== fingerprint) { setReview(fingerprint); return; }
         lock.current = true;
         setBusy(true);
         setError("");
         try {
-            await validateReferences(project, refs);
-            if (project && refs.length) {
+            await validateReferences(project, activeRefs);
+            if (project && activeRefs.length) {
                 const fresh = await api.getProject(project);
-                if (JSON.stringify(workspaceConstraints(fresh, refs)) !== JSON.stringify(constraints)) {
+                if (JSON.stringify(workspaceConstraints(fresh, activeRefs)) !== JSON.stringify(constraints)) {
                     setWorkspace(fresh);
                     throw new Error("Constraints changed");
                 }
@@ -162,27 +199,38 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
             {projects.map(item => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
         </select>
         {matching && <p role="status">正在匹配工作区素材…</p>}
-        {warning && <p role="alert">{warning}</p>}
-        {unresolved.length > 0 && <div role="alert">同名或未选版本：{unresolved.join("、")}
+        {!textOnly && warning && <p role="alert">{warning}</p>}
+        {!textOnly && unresolved.length > 0 && <div role="alert">同名或未选版本：{unresolved.join("、")}
             <button type="button" className="min-h-11 underline" onClick={() => setUnresolved([])}>跳过未确认项</button>
         </div>}
         <div className="flex flex-wrap items-center gap-2">
             {refs.map(item => <button key={item.path} type="button" className="relative size-16" title={"移除参考：" + item.label} onClick={() => setRefs(refs.filter(entry => entry.path !== item.path))}>
-                <img className="size-full rounded object-cover" src={getAssetUrl(item.path)} alt={item.label} />
+                {referenceKind(item.path) === "image" ? <img className="size-full rounded object-cover" src={getAssetUrl(item.path)} alt={item.label} />
+                    : <span className="block truncate text-xs">{referenceKind(item.path) === "video" ? "视频" : "音频"}<br />{item.label}</span>}
                 <X size={18} className="absolute right-0 top-0 bg-black/70 text-white" />
             </button>)}
             <button type="button" aria-haspopup="dialog" aria-expanded={picking} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-3" onClick={() => {dialog.current?.close(); setPicking(true);}}><ImagePlus size={16} />资产库</button>
         </div>
-        {picking && <ReferenceMaterialBrowser open projectId={project || undefined} accept="image" onClose={closePicker} onSelect={(item, candidate) => {
+        {picking && <ReferenceMaterialBrowser open projectId={project || undefined} accept={video && (preferredMode === "auto" || mode === "r2v") ? "all" : "image"} onClose={closePicker} onSelect={(item, candidate) => {
+            if (/\.(txt|md|csv|json|srt|vtt)(?:[?#]|$)/i.test(item.path) || /\.(txt|md|csv|json|srt|vtt)$/i.test(item.label)) {
+                setError("请选择图片、视频或音频素材。");
+                return;
+            }
             const reference = item.reference || candidate.reference;
             if (reference) setUnresolved(names => names.filter(name => candidate.label.split(" · ")[0] !== name));
             setRefs(previous => previous.some(entry => entry.path === item.path) ? previous : [...previous, {path:item.path, label:item.label, reference}]);
         }} />}
+        <select aria-label="生成模式" className="min-h-11 w-full rounded border border-glass-border bg-surface px-2" value={preferredMode} onChange={event => setPreferredMode(event.target.value as typeof preferredMode)}>
+            <option value="auto">自动 · {modeNames[automatic]}</option>
+            {Object.entries(modeNames).filter(([key]) => key.endsWith(video ? "2v" : "2i") && models.some(item => item.capabilities.some(capability => capability === key))).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        {textOnly && refs.length > 0 && <p role="status">本次仅使用文字，已选图片不提交。</p>}
+        {mediaError && <p role="alert">{mediaError}</p>}
         <select className="min-h-11 w-full rounded border border-glass-border bg-surface px-2" aria-label="生成模型" value={model?.id || ""} onChange={event => setSelected(event.target.value)}>
             {!model && <option value="">暂无匹配模型</option>}
             {eligible.map(item => <option key={item.id} value={item.id}>{item.display_name}</option>)}
         </select>
-        {refs.length > 0 && !model && <p role="alert">没有支持当前参考数量的模型，请调整素材。</p>}
+        {!mediaError && activeRefs.length > 0 && !model && <p role="alert">没有支持当前素材类型或数量的模型，请调整素材。</p>}
         {refs.map(item => <p key={item.path} className="break-words text-xs text-text-secondary">{item.auto ? "工作区已选 · " : ""}{item.label}</p>)}
         {error && <p role="alert">{error}</p>}
         {constraints.positive && <p className="whitespace-pre-wrap break-words">保留 · {constraints.positive}</p>}
@@ -203,10 +251,10 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
         </div>}
         {model && incomplete && <p role="alert">当前模型缺少{!parameters.resolution ? "分辨率" : "时长"}选项，请更换模型。</p>}
         {review === fingerprint && model && <div className="space-y-1 break-words">
-            <p>{[model.display_name, ...fields.map(({key, label}) => label + "：" + parameters[key]), refs.length + " 张参考图", "费用按实际用量结算"].join(" · ")}</p>
+            <p>{[modeNames[mode], model.display_name, ...fields.map(({key, label}) => label + "：" + parameters[key]), counts.image + " 张图、" + counts.video + " 段视频、" + counts.audio + " 段音频", "费用按实际用量结算"].join(" · ")}</p>
             <p className="whitespace-pre-wrap">{request.prompt}</p>
         </div>}
-        <button type="button" className="min-h-11 w-full rounded border border-glass-border disabled:opacity-50" disabled={!model || incomplete || !request.prompt || lock.current || !!warning || !!unresolved.length} onClick={submit}>
+        <button type="button" className="min-h-11 w-full rounded border border-glass-border disabled:opacity-50" disabled={!model || !!mediaError || incomplete || !request.prompt || lock.current || (!textOnly && (!!warning || !!unresolved.length))} onClick={submit}>
             {busy ? "正在提交…" : review === fingerprint ? (video ? "确认生成视频" : "确认生成图片") : "预览生成参数"}
         </button>
     </fieldset>;
