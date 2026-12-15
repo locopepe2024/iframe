@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from "react";
+import { Film, ImagePlus, Save, X } from "lucide-react";
+import { api, playgroundApi, type PlaygroundGenerationResponse, type UniArtCatalogModelResponse } from "@/lib/api";
+import { getAssetUrl } from "@/lib/utils";
+import ReferenceMaterialBrowser from "@/components/shared/ReferenceMaterialBrowser";
+
+import { matchReferences, validateReferences, workspaceConstraints, type TavernReference as Reference, type VisualSelection } from "./workspaceReferences";
+type Generation = PlaygroundGenerationResponse;
+export function mediaMode(video: boolean, count: number) {
+    if (video) return count > 1 ? "r2v" : count ? "i2v" : "t2v";
+    return count ? "i2i" : "t2i";
+}
+
+export function MediaComposer({prompt, video, initial, onResult, dialog, selection}: {
+    selection?: VisualSelection;
+    prompt: string; video: boolean; initial?: Reference; onResult: (generation: Generation) => void;
+    dialog: {current: HTMLDialogElement | null};
+}) {
+    const [refs, setRefs] = useState<Reference[]>(initial ? [initial] : []);
+    const [project, setProject] = useState("");
+    const [projects, setProjects] = useState<{id: string; title: string}[]>([]);
+    const [picking, setPicking] = useState(false);
+    const [models, setModels] = useState<UniArtCatalogModelResponse[]>([]);
+    const [matching, setMatching] = useState(false);
+    const [workspace, setWorkspace] = useState<Parameters<typeof workspaceConstraints>[0]>({});
+    const [unresolved, setUnresolved] = useState<string[]>([]);
+    const [warning, setWarning] = useState("");
+    const [selected, setSelected] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [review, setReview] = useState("");
+    const lock = useRef(false);
+    const mode = mediaMode(video, refs.length);
+    const eligible = models.filter(item => item.capabilities.includes(mode) && (!refs.length || (item.inputs?.reference_images?.max ?? 1) >= refs.length));
+    const model = eligible.find(item => item.id === selected) || eligible[0];
+    const duration = model?.duration;
+    const seconds = duration?.type === "fixed" ? duration.value : duration?.default;
+    const ratio = (model?.params?.ratio as {default?: string} | undefined)?.default;
+    const constraints = workspaceConstraints(workspace, refs);
+    const request = {
+        mode, model_id: model?.id, prompt: [prompt.trim(), constraints.positive].filter(Boolean).join("\n"), batch_size: 1,
+        ...(constraints.negative ? {negative_prompt: constraints.negative} : {}),
+        input_media: refs.map(item => item.path), media_names: Object.fromEntries(refs.map(item => [item.path, item.label])),
+        parameters: {...(ratio ? {ratio} : {}), ...(video && seconds ? {duration: seconds} : {})},
+    };
+    const fingerprint = JSON.stringify(request);
+    useEffect(() => setReview(""), [fingerprint]);
+    useEffect(() => {
+        let active = true;
+        api.getProjects().then(items => { if (active) setProjects(items); }).catch(() => { if (active) setError("项目读取失败，仍可使用资产库。"); });
+        playgroundApi.getUniArtModels().then(result => {
+            if (active) setModels(result.models);
+        }).catch(() => { if (active) setError("无法读取工作台模型，请检查配置。"); });
+        return () => { active = false; };
+    }, []);
+    const selectionKey = JSON.stringify(selection);
+    useEffect(() => {
+        setWarning("");
+        setMatching(false);
+        setWorkspace({});
+        setUnresolved([]);
+        if (!project) return;
+        let active = true;
+        setMatching(true);
+        Promise.all([api.getAssetReferenceIndex(project), api.getProject(project)]).then(async ([index, source]) => {
+            if (!active) return;
+            setWorkspace(source);
+            if (!selectionKey || initial) return;
+            const {matches, unresolved} = matchReferences(index.assets, JSON.parse(selectionKey));
+            if (!active) return;
+            const resolved = await Promise.all(matches.map(async ({reference, label}) => {
+                const item = await api.resolveReferenceMaterial(reference, project, label);
+                return {path:item.path, label, reference, auto:true};
+            }));
+            if (active) {
+                setRefs(resolved);
+                setUnresolved(unresolved);
+            }
+        }).catch(() => { if (active) setWarning("项目引用读取失败，请重新选择项目。"); })
+            .finally(() => { if (active) setMatching(false); });
+        return () => { active = false; };
+    }, [project, selectionKey, initial?.path]);
+    function closePicker() {
+        setPicking(false);
+        if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    }
+    async function submit() {
+        if (!model || !request.prompt || lock.current) return;
+        if (review !== fingerprint) { setReview(fingerprint); return; }
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        try {
+            await validateReferences(project, refs);
+            if (project && refs.length) {
+                const fresh = await api.getProject(project);
+                if (JSON.stringify(workspaceConstraints(fresh, refs)) !== JSON.stringify(constraints)) {
+                    setWorkspace(fresh);
+                    throw new Error("Constraints changed");
+                }
+            }
+        } catch {
+            setReview(""); setBusy(false); lock.current = false;
+            setError("工作区素材已变更或不可用，请重新选择参考。");
+            return;
+        }
+        try {
+            const result = await playgroundApi.generate(request);
+            onResult(result);
+            dialog.current?.close();
+        } catch (failure) {
+            const status = (failure as {response?: {status?: number}})?.response?.status;
+            const uncertain = !status || status >= 500;
+            setError(uncertain ? "提交结果未知，请先核对工作台记录。" : "提交失败，请核对模型与参考素材。");
+            if (uncertain) { setBusy(false); return; }
+        } finally {
+            setReview("");
+        }
+        lock.current = false;
+        setBusy(false);
+    }
+    return <fieldset disabled={busy || matching} className="min-w-0 space-y-2">
+        <select aria-label="素材来源" value={project} className="min-h-11 w-full rounded border border-glass-border bg-surface px-2" onChange={event => {
+            setProject(event.target.value);
+            setRefs(initial ? [initial] : []);
+            setReview("");
+        }}>
+            <option value="">资产库</option>
+            {projects.map(item => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
+        </select>
+        {matching && <p role="status">正在匹配工作区素材…</p>}
+        {warning && <p role="alert">{warning}</p>}
+        {unresolved.length > 0 && <div role="alert">同名或未选版本：{unresolved.join("、")}
+            <button type="button" className="min-h-11 underline" onClick={() => setUnresolved([])}>跳过未确认项</button>
+        </div>}
+        <div className="flex flex-wrap items-center gap-2">
+            {refs.map(item => <button key={item.path} type="button" className="relative size-16" title={"移除参考：" + item.label} onClick={() => setRefs(refs.filter(entry => entry.path !== item.path))}>
+                <img className="size-full rounded object-cover" src={getAssetUrl(item.path)} alt={item.label} />
+                <X size={18} className="absolute right-0 top-0 bg-black/70 text-white" />
+            </button>)}
+            <button type="button" className="inline-flex min-h-11 items-center gap-2" onClick={() => {dialog.current?.close(); setPicking(true);}}><ImagePlus size={16} />选择参考素材</button>
+        </div>
+        {picking && <ReferenceMaterialBrowser open projectId={project || undefined} accept="image" onClose={closePicker} onSelect={(item, candidate) => {
+            const reference = item.reference || candidate.reference;
+            if (reference) setUnresolved(names => names.filter(name => candidate.label.split(" · ")[0] !== name));
+            setRefs(previous => previous.some(entry => entry.path === item.path) ? previous : [...previous, {path:item.path, label:item.label, reference}]);
+        }} />}
+        <select className="min-h-11 w-full rounded border border-glass-border bg-surface px-2" aria-label="生成模型" value={model?.id || ""} onChange={event => setSelected(event.target.value)}>
+            {!model && <option value="">暂无匹配模型</option>}
+            {eligible.map(item => <option key={item.id} value={item.id}>{item.display_name}</option>)}
+        </select>
+        {refs.length > 0 && !model && <p role="alert">没有支持当前参考数量的模型，请调整素材。</p>}
+        {refs.map(item => <p key={item.path} className="break-words text-xs text-text-secondary">{item.auto ? "工作区已选 · " : ""}{item.label}</p>)}
+        {error && <p role="alert">{error}</p>}
+        {constraints.positive && <p className="whitespace-pre-wrap break-words">保留 · {constraints.positive}</p>}
+        {constraints.negative && <p className="whitespace-pre-wrap break-words">排除 · {constraints.negative}</p>}
+        {review === fingerprint && <p>{model.display_name} · {ratio || "默认画幅"} · {video ? (seconds ? seconds + " 秒" : "默认时长") : "1 张"} · {refs.length} 张参考图 · 费用按实际用量结算</p>}
+        <button type="button" className="min-h-11 w-full rounded border border-glass-border disabled:opacity-50" disabled={!model || !request.prompt || lock.current || !!warning || !!unresolved.length} onClick={submit}>
+            {busy ? "正在提交…" : review === fingerprint ? (video ? "确认生成视频" : "确认生成图片") : "预览生成参数"}
+        </button>
+    </fieldset>;
+}
+
+export function MediaResult({id, onVideo}: {id: string; onVideo: (path: string) => void}) {
+    const [result, setResult] = useState<Generation>();
+    const [error, setError] = useState("");
+    const [retry, setRetry] = useState(0);
+    const [saving, setSaving] = useState(false);
+    const [saved, setSaved] = useState(false);
+    useEffect(() => {
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        async function poll() {
+            try {
+                const current = await playgroundApi.getGenerationStatus(id);
+                if (!active) return;
+                setResult(current);
+                if (!current.outputs?.length && !["failed", "cancelled", "completed", "succeeded"].includes(current.status)) timer = setTimeout(poll, 3000);
+            } catch { if (active) setError("查询失败"); }
+        }
+        void poll();
+        return () => { active = false; clearTimeout(timer); };
+    }, [id, retry]);
+    const output = result?.outputs?.[0];
+    if (!output) return error ? <button type="button" className="min-h-11" onClick={() => {setError(""); setRetry(retry + 1);}}>重新查询生成结果</button> : <p role="status">{result?.error || (result && ["failed", "cancelled", "completed", "succeeded"].includes(result.status) ? "未取得生成结果" : "生成中…")}</p>;
+    const url = getAssetUrl(output.media_path);
+    const video = output.media_type.startsWith("video") || result?.mode.endsWith("2v");
+    return <div className="my-2 max-w-md">
+        {video ? <video className="w-full rounded" controls playsInline src={url} /> : <a href={url} target="_blank" rel="noreferrer"><img className="max-h-80 rounded object-contain" src={url} alt="本轮生成图片" /></a>}
+        <div className="flex flex-wrap gap-3 text-sm">
+            {!video && <button type="button" className="inline-flex min-h-11 items-center gap-1" onClick={() => onVideo(output.media_path)}><Film size={16} />生成视频</button>}
+            <button type="button" className="inline-flex min-h-11 items-center gap-1" disabled={saving || saved || output.saved_to_library} onClick={async () => {
+                if (!window.confirm("将这份生成结果新增到资产库？")) return;
+                setSaving(true); setError("");
+                try { await playgroundApi.saveToLibrary(id, output.id); setSaved(true); }
+                catch { setError("保存失败，请核对资产库。"); }
+                finally { setSaving(false); }
+            }}><Save size={16} />{saved || output.saved_to_library ? "已保存" : saving ? "保存中…" : "保存为资产"}</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+    </div>;
+}

@@ -5,7 +5,8 @@ import { StoryChoiceCard } from "./StoryChoiceCard";
 import { SceneCard, sceneContext, type Exploration } from "./SceneCard";
 import { characterState, stateHistory, relationshipPrompt, type Feeling, type Motivation, type RelationshipEvent } from "./relationship";
 import { TurnMood } from "./TurnMood";
-import { VisualCreation } from "./VisualCreation";
+import { MediaResult } from "./MediaComposer";
+import { VisualCreation, type VisualHandle } from "./VisualCreation";
 import { departureChoices } from "./storyChoices";
 import { CloudDownload, CloudUpload, Volume2 } from "lucide-react";
 import { StoryObjectCard, type StoryObject } from "./StoryObjectCard";
@@ -37,7 +38,7 @@ function deliveryText(delivery: PlayerDelivery) {
         .map(field => field.label + "：" + delivery[field.key]).join("、");
 }
 
-type Turn = { feeling?: Feeling; motivation?: Motivation; relationship?: RelationshipEvent; exploration?: Exploration; storyObject?: StoryObject; choices?: string[]; picked?: boolean; emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
+type Turn = { mediaIds?: string[]; feeling?: Feeling; motivation?: Motivation; relationship?: RelationshipEvent; exploration?: Exploration; storyObject?: StoryObject; choices?: string[]; picked?: boolean; emotion?: string; question: string; playerDelivery?: PlayerDelivery; reply: string; narration?: string; fromCard?: boolean; messages?: {role: string; content: string}[]; lore?: {matched: number; injected: {id: number; content: string}[]} };
 type Place = "原场景" | "船上" | "江宁城";
 
 function travel(place: Place, input: string, name: string) {
@@ -80,7 +81,7 @@ export default function TavernPage() {
         if(book && chapter) setDirectory("/interactive-story?"+new URLSearchParams({book,chapter}));
     },[]);
     const [scene, setScene] = useState(0);
-    const [candidates, setCandidates] = useState<Map<object, string[]>>(() => new Map());
+    const visual = useRef<VisualHandle>(null);
     const [spoken, setSpoken] = useState(false);
     const {stop:stopVoice, clearAudio, speak, clip, element, status:voiceStatus} = useDialogueAudio();
     const [departed,setDeparted] = useState(false);
@@ -184,7 +185,6 @@ export default function TavernPage() {
         setPlace("原场景");
         setEnded(false);
         setMode("自动");
-        setCandidates(new Map());
         setTurns([]);
         setQuestion("");
         setDelivery(automaticDelivery);
@@ -207,7 +207,7 @@ export default function TavernPage() {
             const response = await authenticatedFetch(save ? `${url}?version=${revision.current}` : url, save ? {
                 method: "PUT", headers: {"Content-Type":"application/json"}, signal: AbortSignal.timeout(15000),
                 body: JSON.stringify({place, ended, departed, timeline, positions: Object.fromEntries(positions.current),
-                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, feeling, motivation}) => ({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, feeling, motivation}))}),
+                    turns: turns.map(({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, feeling, motivation, mediaIds}) => ({question, reply, narration, fromCard, playerDelivery, choices, picked, storyObject, exploration, relationship, emotion, feeling, motivation, mediaIds}))}),
             } : {method: "GET", cache: "no-store", signal: AbortSignal.timeout(15000)});
             if (!current()) return;
             if (!response.ok) {
@@ -500,9 +500,7 @@ export default function TavernPage() {
                     {playerDelivery && deliveryText(playerDelivery) && <small className="text-text-secondary">{deliveryText(playerDelivery)}</small>}
                     {narration && <p className="text-text-secondary">旁白：{narration}</p>}
                     {reply && <p className="my-2">{card.name}：{reply}</p>}
-                    {candidates.get(turns[i])?.map(url => <a key={url} href={url} target="_blank" rel="noreferrer" className="my-2 block max-w-md">
-                        <img src={url} alt="本轮候选图" className="max-h-80 rounded object-contain" />
-                    </a>)}
+                    {turns[i].mediaIds?.map(id => <MediaResult key={id} id={id} onVideo={path => visual.current?.video(i, path)} />)}
                     {reply && <TurnMood before={moodHistory[i]} after={moodHistory[i+1]} />}
                     <StoryObjectCard key={JSON.stringify([i, q, reply, turns[i].storyObject])} item={turns[i].storyObject} />
                     {turns[i].exploration && <SceneCard scene={turns[i].exploration!} active={i === turns.length - 1 && !ended}
@@ -537,8 +535,9 @@ export default function TavernPage() {
             </details>
         )}
         <div className="flex flex-wrap items-center gap-2 px-4"><select aria-label="输入模式" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>{["自动","对话","动作","观察"].map(m=><option key={m}>{m}</option>)}</select>
-        <VisualCreation key={scene} turns={turns} name={card.name} disabled={pending || syncing} onResult={(turn, url) => {
-            setCandidates(previous => new Map(previous).set(turn, Array.from(new Set([...(previous.get(turn) || []), url]))));
+        <VisualCreation key={scene} controls={visual} turns={turns} name={card.name} disabled={pending || syncing} onResult={(index, id) => {
+            const source = turns[index];
+            setTurns(previous => previous.map(turn => turn === source ? {...turn, mediaIds: Array.from(new Set([...(turn.mediaIds || []), id]))} : turn));
         }} />
         {departed && <button className="min-h-11 px-2" onClick={()=>selectScene(2,true)}>下一场 · 屋檐密谈</button>}
         {ended ? <button onClick={()=>selectScene(scene)}>重新开始</button> : [place === "船上" ? "前往江宁城" : "观察四周",...(place === "原场景" && scene < 2 ? [scene === 0 ? "见证交手" : "你走吧"] : []),"结束本场"].map(s=><button className="min-h-11 px-1" disabled={pending} key={s} onClick={()=>{setMode("自动");setQuestion(s)}}>{s}</button>)}</div>

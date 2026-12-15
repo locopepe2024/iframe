@@ -10,7 +10,7 @@ describe("tavern visual drafts", () => {
         expect(draft).not.toMatch(/未选|没选|隐藏目标|担忧/);
     });
     it("keeps historical expression and source order", () => {
-        const draft = visualDraft("分镜", parts, ["江灼"]);
+        const draft = visualDraft("视频", parts, ["江灼"]);
         expect(draft).toContain("平静、担忧");
         expect(draft.indexOf("算盘")).toBeLessThan(draft.indexOf("我在找人"));
         expect(draft).not.toContain("隐藏目标");
