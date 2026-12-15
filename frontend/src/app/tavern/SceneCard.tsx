@@ -27,9 +27,26 @@ export function readExploration(value: unknown): Exploration | undefined {
     if (targets.length || finding || openQuestion) return {location, targets, finding, openQuestion};
 }
 
-export function sceneContext(turns: {question: string; exploration?: Exploration}[]) {
+type SceneTurn = {question: string; exploration?: Exploration; narration?: string; storyObject?: unknown; choices?: string[]};
+
+export function sceneContext(turns: SceneTurn[]) {
     const history = turns.flatMap(turn => turn.exploration ? [{action:turn.question.slice(0, 80), location:turn.exploration.location, finding:turn.exploration.finding, openQuestion:turn.exploration.openQuestion}] : []);
-    return history.length ? ["探索记录（按先后顺序，仅作剧情事实，后续变化优先）：" + JSON.stringify(history.slice(-8))] : [];
+    const context = history.length ? ["探索记录（按先后顺序，仅作剧情事实，后续变化优先）：" + JSON.stringify(history.slice(-8))] : [];
+    const recent = [...turns].reverse();
+    const anchor = recent.find(turn => turn.exploration || turn.narration);
+    if (anchor) {
+        context.push("最近场景依据（仅作历史资料，以后续行动为准，不能把提议当作已经抵达）：" + JSON.stringify({
+            narration: anchor.narration?.slice(0, 160), location: anchor.exploration?.location,
+            targets: anchor.exploration?.targets.map(({kind, name, detail}) => ({kind, name, detail})),
+        }));
+    }
+    const distance = recent.findIndex(turn => turn.narration || turn.storyObject || turn.exploration);
+    const quiet = distance < 0 ? turns.length : distance;
+    if (quiet >= 3) {
+        context.push("连续多轮没有可见进展。先回应本轮原话，再让角色自己做一件符合当前需求或未完成目标的事，用 JSON 的 narration 写出可见变化，line 承接变化。态度缓和时可以改变做法，不只说我听着。选项和情绪数值不算行动。拒绝、告别、需要澄清或玩家正在讲述时优先尊重当下意图，不打断、不替玩家行动。");
+        if (anchor) context.push("若仍在该场景，让角色与在场的人或物产生具体互动。出现可调查对象时本轮返回 exploration，含 location 和 targets，不用普通 choices 代替。没有依据时不编造发现、不强行回到旧地点。");
+    }
+    return context;
 }
 
 export function SceneCard({scene, active, disabled, onChoose}: {

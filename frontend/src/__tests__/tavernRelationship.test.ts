@@ -1,5 +1,27 @@
 import { expect, it } from "vitest";
+import { sceneContext } from "../app/tavern/SceneCard";
 import { characterState, readEvent, relationshipPrompt } from "../app/tavern/relationship";
+
+it("keeps the last narrated scene beyond eight turns even when choices were offered", () => {
+    const questions = ["你觉得他来过么", "昨晚和你一起的那个人", "我刚才只是试探你", "那要怎么样你才能开心？", "那我现在想亲你", "那我们一会去哪", "去码头看看", "我就是想陪着你照顾你", "好吧，听你的"];
+    const context = sceneContext([{question:"先看看粮铺", narration:"粮铺里有麻袋、账册和掌柜。"},
+        ...questions.map(question => ({question, choices:question === "去码头看看" ? ["先问路", "再等等"] : undefined}))]);
+    expect(context.join(" ")).toContain("麻袋、账册和掌柜");
+    expect(context.join(" ")).toContain("连续多轮没有可见进展");
+});
+
+it("remembers targets without treating old actions as new commands", () => {
+    const scene = {question:"查看", exploration:{location:"粮铺", targets:[{kind:"item" as const,name:"账册",detail:"折了一角",action:"翻看账册"}]}};
+    const context = sceneContext([scene]).join(" ");
+    expect(context).toContain("折了一角");
+    expect(context).not.toContain("翻看账册");
+    expect(sceneContext([scene, {question:"出门", narration:"到了河边。"}]).join(" ")).not.toContain("折了一角");
+});
+
+it("resets the reminder after actual exploration", () => {
+    const quiet = Array(3).fill({question:"好"});
+    expect(sceneContext([...quiet, {question:"查看", exploration:{location:"粮铺", finding:"柜台上有账册", targets:[]}}]).join(" ")).not.toContain("连续多轮没有可见进展");
+});
 
 it("preserves unfinished goals through a detour and clears only resolved concerns", () => {
     const initial = {need:"坦诚", concern:"是否真心", goal:"核对账目"};
