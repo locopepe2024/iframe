@@ -1085,6 +1085,7 @@ class TavernMotivation(BaseModel):
 
 
 class TavernSavedTurn(BaseModel):
+    mediaIds: list[Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]] = Field(default_factory=list, max_length=64)
     feeling: Literal['担忧', '愤慨', '好奇', '关切', '遗憾', '期待', '失望', '欣慰', '委屈', '犹豫'] | None = None
     motivation: TavernMotivation | None = None
     emotion: Literal['平静', '高兴', '悲伤', '愤怒', '害怕', '厌恶', '惊讶'] | None = None
