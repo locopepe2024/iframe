@@ -33,15 +33,48 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
     const mode = mediaMode(video, refs.length);
     const eligible = models.filter(item => item.capabilities.includes(mode) && (!refs.length || (item.inputs?.reference_images?.max ?? 1) >= refs.length));
     const model = eligible.find(item => item.id === selected) || eligible[0];
+    const [choices, setChoices] = useState<Record<string, Record<string, string>>>({});
+    const [direction, setDirection] = useState<Record<string, string>>({});
+    const scope = JSON.stringify([mode, model?.id]);
+    const selectedValues = choices[scope] || {};
+    const parameters: Record<string, string | number> = {};
+    const fields: {key: string; label: string; values: string[]}[] = [];
+    function addField(key: string, label: string, spec?: {options?: unknown; default?: unknown}) {
+        const values = Array.isArray(spec?.options) ? spec.options.filter(value => typeof value === "string" && value.trim()) : [];
+        const fallback = typeof spec?.default === "string" ? spec.default.trim() : "";
+        if (!values.length && fallback) values.push(fallback);
+        if (!values.length) return;
+        const current = selectedValues[key];
+        parameters[key] = values.includes(current) ? current : values.includes(fallback) ? fallback : values[0];
+        fields.push({key, label, values});
+    }
+    const specs = model?.params as Record<string, {options?: string[]; default?: string}> | undefined;
+    if (video) addField("resolution", "分辨率", specs?.resolution);
+    else {
+        addField("size", "尺寸", specs?.size);
+        addField("quality", "画质", specs?.quality);
+    }
+    addField("aspect_ratio", "画幅", specs?.aspect_ratio ?? specs?.ratio);
     const duration = model?.duration;
-    const seconds = duration?.type === "fixed" ? duration.value : duration?.default;
-    const ratio = (model?.params?.ratio as {default?: string} | undefined)?.default;
+    if (video && duration) {
+        const values = duration.type === "fixed" ? [duration.value] : duration.options ?? [];
+        const seconds = values.map(Number).filter(value => Number.isFinite(value) && value > 0);
+        addField("duration", "时长（秒）", {options:seconds.map(String), default:String(duration.type === "fixed" ? duration.value : duration.default ?? "")});
+        if (parameters.duration) parameters.duration = Number(parameters.duration);
+    }
+    const incomplete = video && (!parameters.resolution || !parameters.duration);
+    const framing = [
+        ["镜头", "远景", "全景", "中景", "近景", "特写"],
+        ["机位", "平视", "俯拍", "仰拍", "过肩", "主观视角"],
+        ...(video ? [["运镜", "固定机位", "缓慢推进", "拉远", "横移", "跟拍"]] : []),
+    ];
+    const instructions = framing.map(([label]) => direction[label] && label + "：" + direction[label]).filter(Boolean).join("，");
     const constraints = workspaceConstraints(workspace, refs);
     const request = {
-        mode, model_id: model?.id, prompt: [prompt.trim(), constraints.positive].filter(Boolean).join("\n"), batch_size: 1,
+        mode, model_id: model?.id, prompt: [prompt.trim(), instructions, constraints.positive].filter(Boolean).join("\n"), batch_size: 1,
         ...(constraints.negative ? {negative_prompt: constraints.negative} : {}),
         input_media: refs.map(item => item.path), media_names: Object.fromEntries(refs.map(item => [item.path, item.label])),
-        parameters: {...(ratio ? {ratio} : {}), ...(video && seconds ? {duration: seconds} : {})},
+        parameters,
     };
     const fingerprint = JSON.stringify(request);
     useEffect(() => setReview(""), [fingerprint]);
@@ -85,7 +118,7 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
         if (dialog.current && !dialog.current.open) dialog.current.showModal();
     }
     async function submit() {
-        if (!model || !request.prompt || lock.current) return;
+        if (!model || incomplete || !request.prompt || lock.current) return;
         if (review !== fingerprint) { setReview(fingerprint); return; }
         lock.current = true;
         setBusy(true);
@@ -125,7 +158,7 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
             setRefs(initial ? [initial] : []);
             setReview("");
         }}>
-            <option value="">资产库</option>
+            <option value="">不限定项目</option>
             {projects.map(item => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
         </select>
         {matching && <p role="status">正在匹配工作区素材…</p>}
@@ -138,7 +171,7 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
                 <img className="size-full rounded object-cover" src={getAssetUrl(item.path)} alt={item.label} />
                 <X size={18} className="absolute right-0 top-0 bg-black/70 text-white" />
             </button>)}
-            <button type="button" className="inline-flex min-h-11 items-center gap-2" onClick={() => {dialog.current?.close(); setPicking(true);}}><ImagePlus size={16} />选择参考素材</button>
+            <button type="button" aria-haspopup="dialog" aria-expanded={picking} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-3" onClick={() => {dialog.current?.close(); setPicking(true);}}><ImagePlus size={16} />资产库</button>
         </div>
         {picking && <ReferenceMaterialBrowser open projectId={project || undefined} accept="image" onClose={closePicker} onSelect={(item, candidate) => {
             const reference = item.reference || candidate.reference;
@@ -154,8 +187,26 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
         {error && <p role="alert">{error}</p>}
         {constraints.positive && <p className="whitespace-pre-wrap break-words">保留 · {constraints.positive}</p>}
         {constraints.negative && <p className="whitespace-pre-wrap break-words">排除 · {constraints.negative}</p>}
-        {review === fingerprint && <p>{model.display_name} · {ratio || "默认画幅"} · {video ? (seconds ? seconds + " 秒" : "默认时长") : "1 张"} · {refs.length} 张参考图 · 费用按实际用量结算</p>}
-        <button type="button" className="min-h-11 w-full rounded border border-glass-border disabled:opacity-50" disabled={!model || !request.prompt || lock.current || !!warning || !!unresolved.length} onClick={submit}>
+        {model && <div className="grid grid-cols-2 gap-2">
+            {fields.map(({key, label, values}) => <label key={key} className="min-w-0 text-xs">{label}
+                <select className="mt-1 min-h-11 w-full rounded border border-glass-border bg-surface px-2" value={parameters[key]} disabled={values.length === 1} onChange={event => {
+                    const value = event.target.value;
+                    setChoices(previous => ({...previous, [scope]: {...previous[scope], [key]: value}}));
+                }}>{values.map(value => <option key={value}>{value}</option>)}</select>
+            </label>)}
+            {framing.map(([label, ...values]) => <label key={label} className="min-w-0 text-xs">{label}
+                <select className="mt-1 min-h-11 w-full rounded border border-glass-border bg-surface px-2" value={direction[label] || ""} onChange={event => setDirection({...direction, [label]:event.target.value})}>
+                    <option value="">自动</option>
+                    {values.map(value => <option key={value}>{value}</option>)}
+                </select>
+            </label>)}
+        </div>}
+        {model && incomplete && <p role="alert">当前模型缺少{!parameters.resolution ? "分辨率" : "时长"}选项，请更换模型。</p>}
+        {review === fingerprint && model && <div className="space-y-1 break-words">
+            <p>{[model.display_name, ...fields.map(({key, label}) => label + "：" + parameters[key]), refs.length + " 张参考图", "费用按实际用量结算"].join(" · ")}</p>
+            <p className="whitespace-pre-wrap">{request.prompt}</p>
+        </div>}
+        <button type="button" className="min-h-11 w-full rounded border border-glass-border disabled:opacity-50" disabled={!model || incomplete || !request.prompt || lock.current || !!warning || !!unresolved.length} onClick={submit}>
             {busy ? "正在提交…" : review === fingerprint ? (video ? "确认生成视频" : "确认生成图片") : "预览生成参数"}
         </button>
     </fieldset>;
