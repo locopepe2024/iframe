@@ -27,6 +27,15 @@ it("resolves the same title against each script and rejects absent speakers", as
     expect(() => parsePerformance(raw,"小雨",[{...npc,present:false}])).toThrow("不在场");
 });
 
+it("opens both tavern sections before starting a conversation", async () => {
+    render(<TavernPage />);
+    fireEvent.click(await screen.findByText("个人游戏区"));
+    expect(screen.getByText("近期关系记忆")).toBeVisible();
+    fireEvent.click(screen.getByText("剧本 NPC 人物库"));
+    expect(screen.getByText("生成草稿")).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+});
+
 it("restores the shopkeeper's answer and keeps the speaker in the next request", async () => {
     const reply = JSON.stringify({speeches:[{speaker:"掌柜",text:"在呢。"}], emotion:"愤怒"});
     send.mockResolvedValueOnce({ok:true,json:async () => ({reply})})

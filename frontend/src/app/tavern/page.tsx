@@ -528,6 +528,9 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
     return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:flex-row">
         <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
         <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
+        <PlayerJournal key={JSON.stringify([scene,branch])} name={card.name} scene={draft} turns={turns} encounters={encounters} branch={branch} />
+        <fieldset className="min-w-0" disabled={pending || syncing}>
+            <AuthorOpening openings={saved} current={draft} onSave={saveOpening} /></fieldset>
         <a href={directory}>返回故事目录</a>
         {voice ? <div className="flex flex-wrap items-center gap-x-3 text-sm">
             <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event=>{stopVoice();setSpoken(event.target.checked);}} />自动朗读角色对白</label>
@@ -553,7 +556,6 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
                     setEncounters(history);
                 }}>带着经历前往 {destination.source}</button>)}
         </div>}
-        <PlayerJournal key={JSON.stringify([scene,branch])} name={card.name} scene={draft} turns={turns} encounters={encounters} branch={branch} />
         <fieldset disabled={pending || syncing}>
             <label>存档分支<select value={branch} onChange={event => {
                 if (turns.length && !window.confirm("切换后需重新读取目标分支。确认已保存当前进度？")) return;
@@ -571,7 +573,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
                 setBranch(target);
                 setLogStatus(`已复制到分支 ${target}，请保存到云端。`);
             }}>从这里分支</button>
-            <AuthorOpening openings={saved} current={draft} onSave={saveOpening} /></fieldset>
+        </fieldset>
         <label className="flex items-center gap-3">试玩开场
             <select className="rounded border border-glass-border bg-surface p-2" disabled={pending} value={scene} onChange={e => selectScene(Number(e.target.value))}>
                 {cards.map((c, i) => <option key={i} value={i}>{c.creator_notes}</option>)}

@@ -21,7 +21,8 @@ export function PlayerJournal({name,scene,turns,encounters,branch}: Props) {
     const memories = person ? history.map(item => ({title:item.openingId === scene?.id ? "本场" : "此前场景", question:item.question, answer:item.answer, reason:item.relationship?.reason}))
         : lead.memories.map(item => ({title:"关系事件",question:"",answer:item.reason,reason:""}));
     return <details className="rounded-lg border border-glass-border px-3">
-        <summary className="cursor-pointer py-3">我的游戏区 · {branch ? `分支 ${branch}` : "主线"} · {turns.length} 回合</summary>
+        <summary className="cursor-pointer py-3">个人游戏区</summary>
+        <p className="pb-2 text-sm text-text-secondary">{branch ? `分支 ${branch}` : "主线"} · {turns.length} 回合</p>
         <div className="grid min-w-0 gap-3 pb-3 text-sm">
             {scene && <p className="break-words text-text-secondary">{scene.source} · 我的身份：{scene.player}</p>}
             <label>查看角色<select className="block min-h-11 w-full rounded border border-glass-border bg-surface px-2" value={person?.id ?? ""} onChange={event => setSelected(event.target.value)}>

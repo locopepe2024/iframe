@@ -76,13 +76,17 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
             greeting: speech?.match(/：“([^”]+)”/)?.[1] || "",
             facts: paragraphs.map(quote => ({quote, text: quote})) });
     }
-    return <details open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)} className="border-y border-glass-border py-3"><summary>从剧本生成试玩</summary>
+    return <details open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)} className="rounded-lg border border-glass-border px-3"><summary className="cursor-pointer py-3">剧本 NPC 人物库</summary>
+        <p className="text-sm text-text-secondary">选择剧本查看人物，或从剧本生成试玩。生成草稿后可添加 NPC。</p>
         {importStatus && <p role="status">{importStatus}</p>}
         <div className="grid gap-3 py-3">
         {!seriesId && <label>剧本人物库<select className={field} value={selected} onChange={event => {
             setSelected(event.target.value); setScriptName(scripts.get(event.target.value) ?? ""); setDraft(null);
         }}><option value="">新建剧本</option>{Array.from(scripts, ([id,title]) => <option key={id} value={id}>{title}</option>)}</select></label>}
         <label>剧本名称<input className={field} value={scriptName} placeholder="默认使用场次标题" disabled={!!selected || scripts.has(seriesId)} onChange={event => setScriptName(event.target.value)} /></label>
+        {library.length > 0 ? <ul className="space-y-2">{library.map(person => <li className="break-words rounded bg-surface p-2" key={person.id}>
+            <strong>{person.name}</strong>{person.aliases && <span> · {person.aliases}</span>}<p className="text-sm">{person.persona}</p>
+        </li>)}</ul> : <p className="text-sm text-text-secondary">当前剧本暂无已保存的 NPC。</p>}
         {current && (!seriesId || current.scriptId === seriesId) && <button type="button" onClick={() => {
             setSelected(current.scriptId ?? ""); setScriptName(current.scriptName ?? current.source);
             setSource(current.source); setExcerpt(current.excerpt); setName(current.name);
