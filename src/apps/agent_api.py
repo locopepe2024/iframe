@@ -1084,7 +1084,32 @@ class TavernMotivation(BaseModel):
     goal: str | None = Field(default=None, max_length=64)
 
 
+class TavernPromise(BaseModel):
+    action: Literal['open', 'done', 'cancel']
+    text: str = Field(min_length=1, max_length=160)
+
+
+class TavernNpcChange(BaseModel):
+    relationship: TavernRelationshipEvent | None = None
+    promise: TavernPromise | None = None
+
+
+class TavernSpeech(TavernNpcChange):
+    speaker: str = Field(min_length=1, max_length=24)
+    speakerId: str | None = Field(default=None, max_length=512)
+    text: str = Field(min_length=1, max_length=64000)
+
+
+class TavernEncounter(TavernNpcChange):
+    scriptId: str = Field(max_length=512)
+    openingId: str = Field(max_length=128)
+    speakerId: str = Field(max_length=512)
+    question: str = Field(max_length=1600)
+    answer: str = Field(max_length=2000)
+
+
 class TavernSavedTurn(BaseModel):
+    speeches: list[TavernSpeech] | None = Field(default=None, min_length=1, max_length=4)
     mediaIds: list[Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]] = Field(default_factory=list, max_length=64)
     feeling: Literal['担忧', '愤慨', '好奇', '关切', '遗憾', '期待', '失望', '欣慰', '委屈', '犹豫'] | None = None
     motivation: TavernMotivation | None = None
@@ -1102,6 +1127,7 @@ class TavernSavedTurn(BaseModel):
 
 
 class TavernCheckpoint(BaseModel):
+    encounters: list[TavernEncounter] | None = Field(default=None, max_length=1000)
     turns: list[TavernSavedTurn] = Field(min_length=1, max_length=1000)
     timeline: list[str] = Field(max_length=1000)
     place: Literal['原场景', '船上', '江宁城']
@@ -1115,8 +1141,19 @@ def _checkpoint_db(db):
                'version TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,slot))')
 
 
+def _tavern_player(ctx: UserContext) -> str:
+    return hashlib.sha256(f'tavern-player:{ctx.owner_profile_id}'.encode()).hexdigest()
+
+
+@router.get('/tavern/player')
+def tavern_player(ctx: UserContext = Depends(require_user_context)):
+    return {'player': _tavern_player(ctx)}
+
+
 @router.get('/tavern/saves/{slot}')
-def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context)):
+def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context), player: str = ''):
+    if player and player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     with database() as db:
         _checkpoint_db(db)
         row = db.execute('SELECT version,payload FROM tavern_saves WHERE owner=? AND slot=?',
@@ -1127,7 +1164,9 @@ def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context)
 
 
 @router.put('/tavern/saves/{slot}')
-def write_tavern_save(slot: str, body: TavernCheckpoint, version: str = '', ctx: UserContext = Depends(require_user_context)):
+def write_tavern_save(slot: str, body: TavernCheckpoint, version: str = '', ctx: UserContext = Depends(require_user_context), player: str = ''):
+    if player and player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     if not re.fullmatch('[a-f0-9]{64}', slot):
         raise HTTPException(422, '无效的存档位置')
     payload = body.model_dump_json(exclude_none=True)
@@ -1154,7 +1193,9 @@ class TavernRequest(BaseModel):
 
 
 @router.post("/tavern/chat")
-def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context)):
+def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context), player: str = ''):
+    if player and player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     from openai import APIError, AuthenticationError, OpenAI
     model = "gpt-6-astra"
     config = get_user_config_store().get_runtime_uniart(ctx)

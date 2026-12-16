@@ -2,6 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { parsePerformance } from "../app/tavern/performance";
 import TavernPage from "../app/tavern/page";
 import InteractiveStory from "../app/interactive-story/page";
 import after from "../app/tavern/2-江灼·交手后.json";
@@ -18,17 +19,46 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+it("resolves the same title against each script and rejects absent speakers", async () => {
+    const npc = {id:"a", name:"林青", aliases:"掌柜、林叔", persona:"", knowledge:"", present:true};
+    const raw = JSON.stringify({speeches:[{speaker:"掌柜",text:"请进。"}]});
+    expect(parsePerformance(raw,"小雨",[npc]).speeches?.[0]).toMatchObject({speakerId:"a", speaker:"林青"});
+    expect(parsePerformance(raw,"小雨",[{...npc,id:"b",name:"叶白"}]).reply).toBe("叶白：请进。");
+    expect(() => parsePerformance(raw,"小雨",[{...npc,present:false}])).toThrow("不在场");
+});
+
+it("restores the shopkeeper's answer and keeps the speaker in the next request", async () => {
+    const reply = JSON.stringify({speeches:[{speaker:"掌柜",text:"在呢。"}], emotion:"愤怒"});
+    send.mockResolvedValueOnce({ok:true,json:async () => ({reply})})
+        .mockResolvedValueOnce({ok:true,json:async () => ({reply:JSON.stringify({speeches:[{speaker:"掌柜",text:"往东走。"},{speaker:"江灼",text:"多谢。"}]})})});
+    const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
+    submit("掌柜的在么？");
+    const answer = await screen.findByText("掌柜：在呢。");
+    expect(answer.closest("article")!.textContent).not.toContain("愤怒");
+    page.unmount();
+    render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
+    await screen.findByText("掌柜：在呢。");
+    submit("先不去码头，问掌柜怎么走");
+    await screen.findByText("掌柜：往东走。");
+    expect(screen.getByText("江灼：多谢。")).toBeTruthy();
+    expect(JSON.parse(send.mock.calls[1][1].body).messages.at(-2).content).toContain("掌柜：在呢。");
+});
+
 it("opens a saved letter locally and includes the clue in a follow-up", async () => {
     const storyObject = {kind:"letter", title:"旧信", body:"桥头见。"};
     const reply = JSON.stringify({line:"看看这封信。", storyObject});
     send.mockResolvedValueOnce({ok:true, json:async () => ({reply})})
         .mockResolvedValueOnce({ok:true, json:async () => ({reply:"在东边。"})});
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"有什么消息？"}});
     fireEvent.click(screen.getByRole("button", {name:"发送"}));
     await screen.findByText("旧信");
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"桥在哪里？"}});
     const title = screen.getByText("旧信");
     fireEvent.click(title);
@@ -46,6 +76,7 @@ it("renders the current turn's choices without inventing old replies when the to
     const responses = ["他身手不差，凭什么就说是他让着我？", JSON.stringify({line:"去哪儿还没定。", choices:["要不要同行？", "那就此别过。"]}), "走吧。"];
     for (const reply of responses) send.mockResolvedValueOnce({ok:true, json:async () => ({reply})});
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const ask = (value: string) => {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -66,6 +97,7 @@ it("shows the character's expression and actual relationship changes under the o
     send.mockResolvedValueOnce({ok:true, json:async () => ({reply})})
         .mockResolvedValueOnce({ok:true, json:async () => ({reply:"先让我想想。"})});
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const ask = (value: string) => {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -77,6 +109,7 @@ it("shows the character's expression and actual relationship changes under the o
     expect(JSON.parse(send.mock.calls[1][1].body).messages[0].content).toContain('"emotion":"愤怒"');
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const delta = screen.getByText("信任 −13");
     expect(delta.closest("article")?.textContent).toContain("愤怒");
     expect(screen.getAllByText("信任 −13")).toHaveLength(1);
@@ -94,6 +127,7 @@ it("investigates an object once, restores its finding and keeps the next scene i
     ];
     for (const reply of replies) send.mockResolvedValueOnce({ok:true, json:async () => ({reply:JSON.stringify(reply)})});
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const ask = (value: string) => {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -103,6 +137,7 @@ it("investigates an object once, restores its finding and keeps the next scene i
     await screen.findByText("袋角印着江字");
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     expect(screen.getAllByText("观察麻袋上的标记")).toHaveLength(1);
     expect(screen.queryByRole("button", {name:"观察麻袋上的标记"})).toBeNull();
     ask("谁送来的？");
@@ -119,6 +154,7 @@ it("carries the chosen destination and its surroundings into the next turn after
     ];
     for (const reply of replies) send.mockResolvedValueOnce({ok:true, json:async () => ({reply})});
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"要不要一起走一段？"}});
     fireEvent.click(screen.getByRole("button", {name:"发送"}));
     fireEvent.click(await screen.findByRole("button", {name:"往粮铺那边走。"}));
@@ -126,6 +162,7 @@ it("carries the chosen destination and its surroundings into the next turn after
     expect(send).toHaveBeenCalledTimes(2);
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(await screen.findByRole("button", {name:"问问掌柜。"}));
     await screen.findByText(/他在等送粮的人/);
     const messages = JSON.parse(send.mock.calls[2][1].body).messages;
@@ -138,6 +175,7 @@ it("offers a one-click response when the destination is undecided in plain dialo
     send.mockResolvedValueOnce({ok:true, json:async () => ({reply:"我还没定，先离开这条街，省得再听那些大道理。"})})
         .mockResolvedValueOnce({ok:true, json:async () => ({reply:"好，一起走吧。"})});
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const input = screen.getByLabelText("试玩提问");
     fireEvent.change(input, {target:{value:"一会你去哪？"}});
     fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -157,6 +195,7 @@ it("retries a failed choice without sending the draft and restores the locked ch
         .mockRejectedValueOnce(new Error("offline"))
         .mockResolvedValueOnce({ok:true, json:async () => ({reply:"我知道了。"})});
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const input = screen.getByLabelText("试玩提问");
     fireEvent.change(input, {target:{value:"我有件事想说"}});
     fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -169,6 +208,7 @@ it("retries a failed choice without sending the draft and restores the locked ch
     await screen.findByText("已选：说明来意");
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     expect(screen.getByDisplayValue("未发送的草稿")).toBeTruthy();
     const selected = screen.getByText("已选：说明来意");
     fireEvent.click(selected);
@@ -179,13 +219,15 @@ it("retries a failed choice without sending the draft and restores the locked ch
     expect(JSON.parse(send.mock.calls[2][1].body).messages.at(-1).content).toBe("说明来意");
 });
 
-it("does not resubmit an interrupted turn after reload", () => {
+it("does not resubmit an interrupted turn after reload", async () => {
     send.mockReturnValue(new Promise(() => {}));
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"今天的市集怎么样？"}});
     fireEvent.click(screen.getByRole("button", {name:"发送"}));
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     expect(screen.getByDisplayValue("今天的市集怎么样？")).toBeTruthy();
     expect(screen.getByText(/上一轮结果未确认/)).toBeTruthy();
     expect(send).toHaveBeenCalledTimes(1);
@@ -195,6 +237,7 @@ it("restores the draft and completed turns without regenerating similar replies"
     window.history.replaceState(null, "", "#after");
     send.mockResolvedValue({ok:true, json:async () => ({reply:"我们在长街相遇。", model:"test"})});
     const page = render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     for (const question of ["你还记得那天吗？", "那天还发生了什么？"]) {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -203,6 +246,7 @@ it("restores the draft and completed turns without regenerating similar replies"
     fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"未发送"}});
     page.unmount();
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     expect(screen.getByDisplayValue("未发送")).toBeTruthy();
     expect(screen.getAllByText("江灼：我们在长街相遇。")).toHaveLength(2);
     expect(send).toHaveBeenCalledTimes(2);
@@ -212,6 +256,7 @@ it("logs blocked autoplay, manual playback and completion on the original turn",
     vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("blocked","NotAllowedError"));
     preview.mockResolvedValueOnce({url:"/test.mp3"});
     render(<TavernPage/>);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
     submit("你是谁");
     await screen.findByText("请点播放收听对白。");
@@ -233,6 +278,7 @@ it("keeps text available after unstructured replies and failed synthesis", async
     send.mockResolvedValueOnce({ok:true,json:async()=>({reply:"且慢。"})});
     preview.mockResolvedValueOnce({url:"/plain.mp3"}).mockRejectedValueOnce(new Error("unavailable"));
     render(<TavernPage/>);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
     submit("等等");
     await screen.findByText("江灼：且慢。");
@@ -246,6 +292,7 @@ it("keeps text available after unstructured replies and failed synthesis", async
 it("previews the voice and replays a single line without another synthesis", async()=>{
     preview.mockResolvedValue({url:"/voice.mp3"});
     render(<TavernPage/>);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(screen.getByRole("button",{name:"试听音色"}));
     await screen.findByLabelText("江灼对白");
     submit("你是谁");
@@ -262,6 +309,7 @@ it("discards delayed synthesis after switching off", async()=>{
     const pending = new Promise<{url:string}>(done=>{resolve=done;});
     preview.mockReturnValueOnce(pending);
     render(<TavernPage/>);
+    await screen.findByLabelText("试玩提问");
     const toggle = screen.getByLabelText("自动朗读角色对白");
     fireEvent.click(toggle);
     submit("你是谁");
@@ -276,6 +324,7 @@ it("keeps one session across the duel, refusal, departure and next opening",asyn
     window.history.replaceState(null,"","#before");
     for (const line of ["我不走。","好，我这就走。"] ) send.mockResolvedValueOnce({ok:true,json:async()=>({reply:JSON.stringify({line,leave:true})})});
     render(<TavernPage/>);
+    await screen.findByLabelText("试玩提问");
     submit("见证交手");
     submit("你走吧");
     await screen.findByText("江灼：我不走。");
@@ -288,7 +337,7 @@ it("keeps one session across the duel, refusal, departure and next opening",asyn
     expect(rows.map(row=>row.turn)).toEqual([1,2,3,4]);
     expect(rows[2]).toMatchObject({dialogue:{speaker:"江灼"},action:{actor:"江灼"},narration:expect.stringContaining("离开"),state_delta:{exit:"江灼"},scene:{npcs:[{present_in_scene:false},{present_in_scene:true}]}});
 });
-vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[]}, authenticatedFetch: send, getApiKeyIdentity: () => "test" }));
+vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[]}, authenticatedFetch: (url:string,options:unknown) => url.endsWith("/tavern/player") ? Promise.resolve({ok:true,json:async () => ({player:"a".repeat(64)})}) : send(url,options), getApiKeyIdentity: () => "test" }));
 
 it("guides angry delivery only for spoken turns and preserves the model's punctuation", async () => {
     window.history.replaceState(null, "", "/tavern#before");
@@ -297,6 +346,7 @@ it("guides angry delivery only for spoken turns and preserves the model's punctu
     send.mockResolvedValueOnce({ ok: true, json: async () => ({ reply: JSON.stringify({ line, emotion: "愤怒" }) }) });
     preview.mockResolvedValueOnce({ url: "test.mp3" });
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     submit("你听见了吗？");
     await screen.findByText(/我听着。/);
     expect(send.mock.calls.at(-1)?.[1].body).not.toContain("愤怒时");
@@ -317,6 +367,7 @@ it("guides angry delivery only for spoken turns and preserves the model's punctu
 it("clears the selected delivery after a local identity reply", async () => {
     window.history.replaceState(null, "", "/tavern#before");
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(screen.getByText("玩家语气 · 自动"));
     fireEvent.change(screen.getByLabelText("表达意图"), { target: { value: "质问" } });
     submit("你是谁？");
@@ -331,6 +382,7 @@ it("keeps player delivery through retries, separate from the character voice", a
     send.mockResolvedValueOnce({ ok: true, json: async () => ({ reply: JSON.stringify({ line: "多谢夸奖。", emotion: "平静" }) }) });
     preview.mockResolvedValue({ url: "/test.mp3" });
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
     fireEvent.change(screen.getByLabelText("玩家情绪"), { target: { value: "愤怒" } });
     fireEvent.change(screen.getByLabelText("情绪强度"), { target: { value: "强" } });
@@ -371,6 +423,7 @@ it.each([
     window.history.replaceState(null,"","/tavern#before");
     send.mockResolvedValueOnce({ok:false,status,json:async()=>({detail})});
     render(<TavernPage/>);
+    await screen.findByLabelText("试玩提问");
     submit("你怎么看他？");
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
     expect(screen.getByLabelText("试玩提问")).toHaveValue("你怎么看他？");
@@ -385,6 +438,7 @@ it("reads the performed line with Jiang Zhuo's voice and skips scene observation
     send.mockResolvedValue({ok:true,json:async()=>({reply:JSON.stringify({line:"退开。",emotion:"愤怒"})})});
     preview.mockResolvedValue({url:"/studio/media/test.mp3"});
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
     for (const question of ["你怎么看？", "这是哪里"]) {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
@@ -404,6 +458,7 @@ it.each([
     window.history.replaceState(null, "", "#after");
     send.mockResolvedValue({ok:true, json:async () => ({reply:refusal, model:"test"})});
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     const submit = (question: string) => {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
@@ -419,9 +474,10 @@ it.each([
     expect(send).toHaveBeenCalledTimes(1);
 });
 
-it("keeps both NPCs on the street after the player boards", () => {
+it("keeps both NPCs on the street after the player boards", async () => {
     window.location.hash = "after";
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     for (const question of ["我登船了", "你是谁？", "前往江宁城"]) {
         fireEvent.change(screen.getByLabelText("试玩提问"), { target: { value: question } });
         fireEvent.click(screen.getByRole("button", { name: "发送" }));
@@ -446,6 +502,7 @@ it.each([
     window.location.hash = "after";
     send.mockResolvedValue({ ok: true, json: async () => ({ reply: "听见了。", model: "test" }) });
     render(<TavernPage />);
+    await screen.findByLabelText("试玩提问");
     fireEvent.change(screen.getByLabelText("试玩提问"), { target: { value: q } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(screen.getByText("江灼：听见了。")).toBeInTheDocument());

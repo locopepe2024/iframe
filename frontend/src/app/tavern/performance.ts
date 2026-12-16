@@ -1,3 +1,4 @@
+import { npcNames, type ScriptNpc } from "./AuthorOpening";
 import { storyChoices } from "./storyChoices";
 import { readExploration } from "./SceneCard";
 import { readEvent, readFeeling, readMotivation } from "./relationship";
@@ -6,11 +7,31 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { getAssetUrl } from "@/lib/utils";
 
-export function parsePerformance(raw: string) {
+export type Speech = import("./scriptLibrary").NpcChange & {speakerId?: string; speaker: string; text: string};
+
+export function parsePerformance(raw: string, lead = "", roster?: ScriptNpc[]) {
     const text = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
     if (!/^[{\[]/.test(text)) return {reply:text, emotion:null, leave:false};
     const data = JSON.parse(text);
-    if (typeof data?.line !== "string" || !data.line.trim()) throw new Error("Missing dialogue");
+    const speeches: Speech[] = [];
+    if (Array.isArray(data?.speeches)) {
+        for (const entry of data.speeches.slice(0, 4)) {
+            const speaker = typeof entry?.speaker === "string" ? entry.speaker.trim() : "";
+            const text = typeof entry?.text === "string" ? entry.text.trim() : "";
+            if (!speaker || speaker.length > 24 || /[：:\r\n]|^(玩家|旁白|用户|我|你)$/.test(speaker) || !text) throw new Error("Invalid dialogue");
+            const person = roster?.find(candidate => npcNames(candidate).includes(speaker));
+            if (person && !person.present) throw new Error("该人物本场不在场");
+            const promise = entry.promise;
+            const valid = ["open","done","cancel"].includes(promise?.action) && typeof promise?.text === "string" && promise.text.trim() && promise.text.length <= 160;
+            speeches.push(person ? {speaker:person.name.trim(),speakerId:person.id,text,
+                relationship:readEvent(entry.relationship),
+                ...(valid ? {promise:{action:promise.action,text:promise.text.trim()}} : {}),
+            } : {speaker,text});
+        }
+    }
+    const reply = speeches.length ? speeches.map(entry => `${entry.speaker}：${entry.text}`).join("\n") : typeof data?.line === "string" ? data.line.trim() : "";
+    if (!reply) throw new Error("Missing dialogue");
+    const leadSpoke = !speeches.length || speeches.some(entry => entry.speaker === lead);
     const emotion = ["平静","高兴","悲伤","愤怒","害怕","厌恶","惊讶"].includes(data.emotion) ? data.emotion : null;
     const choices = storyChoices(data.choices);
     const exploration = readExploration(data.exploration);
@@ -20,11 +41,12 @@ export function parsePerformance(raw: string) {
     const storyObject = readStoryObject(data.storyObject);
     const narration = typeof data.narration === "string" ? data.narration.trim() : "";
     return {
-        reply: data.line.trim(), emotion, leave: data.leave === true,
-        ...(narration && narration.length <= 96 && narration !== data.line.trim() ? {narration} : {}),
-        ...(feeling ? {feeling} : {}),
-        ...(relationship ? {relationship} : {}),
-        ...(motivation ? {motivation} : {}),
+        reply, emotion: leadSpoke ? emotion : null, leave: leadSpoke && data.leave === true,
+        ...(speeches.length ? {speeches} : {}),
+        ...(narration && narration.length <= 96 && narration !== reply ? {narration} : {}),
+        ...(leadSpoke && feeling ? {feeling} : {}),
+        ...(leadSpoke && relationship ? {relationship} : {}),
+        ...(leadSpoke && motivation ? {motivation} : {}),
         ...(exploration ? {exploration} : {}),
         ...(storyObject ? {storyObject} : {}),
         ...(choices ? {choices} : {}),
