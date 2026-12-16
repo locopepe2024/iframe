@@ -184,14 +184,14 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         } catch { setLogStatus("读取试玩记录失败。"); }
     }
     const draft = saved[scene - cards.length];
-    const card = draft ? {...before.data, name: draft.name, description: "", personality: "", system_prompt: "",
+    const card = draft ? {...before.data, name: draft.name, description: "", personality: draft.leadPersona ?? "", system_prompt: "",
         scenario: "在场人物：" + draft.cast + "。玩家身份：" + draft.player,
         first_mes: draft.greeting, character_book: {...before.data.character_book, entries: []}} : cards[scene];
     const {history: moodHistory} = stateHistory(turns, card.name, !!draft);
     const matches = Object.entries(characters).filter(([, character]) => character.name === card.name.trim());
     const asset = draft ? (matches.length === 1 ? matches[0][0] : undefined) : [before, after][scene]?.data.extensions.public_character;
     const registered = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
-    const voice = registered?.voice_id && registered.name === card.name.trim() ? registered : null;
+    const voice = draft?.leadAsset ? (draft.leadVoice ? {name:card.name,voice_id:draft.leadVoice} : null) : registered?.voice_id && registered.name === card.name.trim() ? registered : null;
     function playLine(text: string, emotion = "平静") {
         if (voice && !pending) void speak(stopVoice(), text, voice.voice_id, emotion, () => {});
     }
@@ -530,7 +530,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
     return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden">
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-glass-border px-4 py-2">
             <nav aria-label="酒馆导航" className="flex max-w-full gap-1 overflow-x-auto text-sm">
-                {(["酒馆大厅","我的角色","剧情存档","创作管理"] as const).map(label => <button type="button" key={label} aria-pressed={view === label}
+                {(["酒馆大厅","本场人物","剧情存档","创作管理"] as const).map(label => <button type="button" key={label} aria-pressed={view === label}
                     className="min-h-11 shrink-0 rounded-lg px-3 hover:bg-surface aria-pressed:bg-surface aria-pressed:font-semibold" onClick={() => setView(view === label ? "对话" : label)}>{label}</button>)}
             </nav>
             {view !== "对话" && <button className="min-h-11 text-sm" onClick={() => setView("对话")}>返回对话 · {card.name}</button>}
@@ -560,13 +560,13 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
                         </button>)}
                 </div>
             </div>}
-            {view === "我的角色" && <div className="space-y-4">
-                <h2 className="text-xl font-semibold">我的角色</h2>
+            {view === "本场人物" && <div className="space-y-4">
+                <h2 className="text-xl font-semibold">本场人物</h2>
                 <p className="text-sm text-text-secondary">{draft?.source || card.creator_notes} · {branch ? `分支 ${branch}` : "主线"}</p>
         <PlayerJournal key={JSON.stringify([scene,branch])} name={card.name} scene={draft} turns={turns} encounters={encounters} branch={branch} />
             </div>}
             <div hidden={view !== "创作管理"} className="mx-auto max-w-3xl space-y-4">
-                <h2 className="text-xl font-semibold">创作管理</h2>
+                <h2 className="text-xl font-semibold">创作管理</h2><p className="text-sm text-text-secondary">在这里设置新开场。已开始的故事保留原有角色和进度。</p>
                 <fieldset disabled={pending || syncing}>
             <AuthorOpening openings={saved} current={draft} onSave={saveOpening} /></fieldset>
             </div>
@@ -618,7 +618,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         </section>
         <div className={view === "对话" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-glass-border px-4 py-2">
-                <button className="min-h-11 font-semibold" onClick={() => setView("我的角色")}>{card.name} · 查看角色</button>
+                <button className="min-h-11 font-semibold" onClick={() => setView("本场人物")}>{card.name} · 查看本场人物</button>
                 <span className="truncate text-sm text-text-secondary">{turns.slice().reverse().find(turn => turn.exploration)?.exploration?.location || snapshot(place).location}</span>
             </div>
 

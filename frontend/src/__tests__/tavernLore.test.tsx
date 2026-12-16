@@ -33,7 +33,7 @@ it("opens both tavern sections before starting a conversation", async () => {
     fireEvent.change(draft,{target:{value:"留在输入框的草稿"}});
     fireEvent.click(screen.getByRole("button", {name:"酒馆大厅"}));
     expect(screen.getByText("选择开场")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", {name:"我的角色"}));
+    fireEvent.click(screen.getByRole("button", {name:"本场人物"}));
     expect(screen.getByText("近期关系记忆")).toBeVisible();
     fireEvent.click(screen.getByRole("button", {name:"创作管理"}));
     expect(screen.getByText("生成草稿")).toBeVisible();
