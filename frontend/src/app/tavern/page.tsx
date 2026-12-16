@@ -212,6 +212,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
             if (getApiKeyIdentity()) localStorage.setItem("tavern.openings.v3." + player, JSON.stringify(next));
             setSaved(next);
             selectScene(cards.length + saved.length);
+            setView("对话");
         } catch { setError("浏览器未能保存开场。"); }
     }
     function selectScene(index: number, continuing = false) {
@@ -520,24 +521,57 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         window.addEventListener("hashchange", chooseOpening);
         return () => window.removeEventListener("hashchange", chooseOpening);
     }, []);
+    const [view,setView] = useState(() => typeof window !== "undefined" && new URLSearchParams(location.search).has("storyEpisode") ? "创作管理" : "对话");
     const transcript = useRef<HTMLElement>(null);
     useEffect(() => {
         const pane = transcript.current;
         if (pane) pane.scrollTop = pane.scrollHeight;
     }, [turns.length]);
-    return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:flex-row">
-        <aside className="max-h-[35dvh] shrink-0 space-y-3 overflow-y-auto border-b border-glass-border p-4 md:max-h-full md:w-72 md:border-b-0 md:border-r">
-        <h1 className="text-2xl font-semibold">武林传 · 青溪镇酒馆</h1>
+    return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-glass-border px-4 py-2">
+            <nav aria-label="酒馆导航" className="flex max-w-full gap-1 overflow-x-auto text-sm">
+                {(["酒馆大厅","我的角色","剧情存档","创作管理"] as const).map(label => <button type="button" key={label} aria-pressed={view === label}
+                    className="min-h-11 shrink-0 rounded-lg px-3 hover:bg-surface aria-pressed:bg-surface aria-pressed:font-semibold" onClick={() => setView(view === label ? "对话" : label)}>{label}</button>)}
+            </nav>
+            {view !== "对话" && <button className="min-h-11 text-sm" onClick={() => setView("对话")}>返回对话 · {card.name}</button>}
+        </header>
+        {error && <p role="alert">{error}</p>}
+        <section hidden={view === "对话"} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-7">
+            {view === "酒馆大厅" && <div className="space-y-5">
+                <div className="flex items-center justify-between"><h1 className="text-2xl font-semibold">酒馆大厅</h1><a href={directory}>返回故事目录</a></div>
+                <button className="w-full rounded-xl border border-glass-border bg-surface p-5 text-left" onClick={() => setView("对话")}>
+                    <span className="text-sm text-text-secondary">{branch ? `分支 ${branch}` : "主线"} · {turns.length} 回合</span>
+                    <strong className="my-2 block text-xl">{draft?.source || card.creator_notes} · {card.name}</strong>
+                    <span className="mb-4 block line-clamp-2">{turns.at(-1)?.reply || card.first_mes}</span>
+                    {turns.length ? "继续故事" : "进入故事"} →
+                </button>
+                <h2 className="text-lg font-semibold">选择开场</h2>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {[...cards.map(item => ({name:item.name,title:item.creator_notes,excerpt:item.first_mes})),...saved.map(item => ({name:item.name,title:item.source,excerpt:item.greeting}))].map((story,index) =>
+                        <button key={index} disabled={pending || syncing} className="flex min-w-0 flex-col items-start gap-3 rounded-xl border border-glass-border p-4 text-left hover:bg-surface" onClick={() => {
+                            if (index !== scene) {
+                                if ((turns.length || question) && !window.confirm("切换开场会清除当前未保存的进度和输入，继续吗？")) return;
+                                selectScene(index);
+                            }
+                            setView("对话");
+                        }}>
+                            <span className="text-sm text-text-secondary">{story.name}</span><strong className="break-words">{story.title}</strong>
+                            <span className="line-clamp-3 text-sm text-text-secondary">{story.excerpt}</span><span className="mt-auto">{index === scene ? "当前故事" : "开始互动"} →</span>
+                        </button>)}
+                </div>
+            </div>}
+            {view === "我的角色" && <div className="space-y-4">
+                <h2 className="text-xl font-semibold">我的角色</h2>
+                <p className="text-sm text-text-secondary">{draft?.source || card.creator_notes} · {branch ? `分支 ${branch}` : "主线"}</p>
         <PlayerJournal key={JSON.stringify([scene,branch])} name={card.name} scene={draft} turns={turns} encounters={encounters} branch={branch} />
-        <fieldset className="min-w-0" disabled={pending || syncing}>
+            </div>}
+            <div hidden={view !== "创作管理"} className="mx-auto max-w-3xl space-y-4">
+                <h2 className="text-xl font-semibold">创作管理</h2>
+                <fieldset disabled={pending || syncing}>
             <AuthorOpening openings={saved} current={draft} onSave={saveOpening} /></fieldset>
-        <a href={directory}>返回故事目录</a>
-        {voice ? <div className="flex flex-wrap items-center gap-x-3 text-sm">
-            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event=>{stopVoice();setSpoken(event.target.checked);}} />自动朗读角色对白</label>
-            <button type="button" className="flex min-h-11 items-center gap-1" disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(`你好，我是${voice.name}。`)}><Volume2 size={16} aria-hidden />试听音色</button>
-        </div> : <p className="text-sm text-text-secondary">{card.name}尚未绑定音色</p>}
-        {voiceStatus && <p role="status">{voiceStatus}</p>}
-        {clip && <audio ref={element} aria-label={`${card.name}对白`} className="w-full" controls src={clip.url} onPlaying={()=>clip.report("playing")} onEnded={()=>clip.report("completed")} onError={()=>clip.report("failed")} />}
+            </div>
+            <div hidden={view !== "剧情存档"} className="mx-auto max-w-2xl space-y-4">
+            <h2 className="text-xl font-semibold">剧情存档与设置</h2>
         <details><summary>{snapshot(place).location} · 场景时间线</summary><p>{card.first_mes}</p>{timeline.map((text,i)=><p key={i}>{text}</p>)}</details>
         <p>{ended ? "本场已结束" : goal}</p>
         {party && <p>我：{party.player} · 同行：{party.companion || "无"}</p>}
@@ -574,14 +608,27 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
                 setLogStatus(`已复制到分支 ${target}，请保存到云端。`);
             }}>从这里分支</button>
         </fieldset>
-        <label className="flex items-center gap-3">试玩开场
-            <select className="rounded border border-glass-border bg-surface p-2" disabled={pending} value={scene} onChange={e => selectScene(Number(e.target.value))}>
+        <label className="flex flex-wrap items-center gap-3">切换开场
+            <select className="max-w-full rounded border border-glass-border bg-surface p-2" disabled={pending} value={scene} onChange={e => selectScene(Number(e.target.value))}>
                 {cards.map((c, i) => <option key={i} value={i}>{c.creator_notes}</option>)}
                 {saved.map((d,i) => <option key={cards.length+i} value={cards.length+i}>{d.source} · {d.name}</option>)}
             </select>
         </label>
-        </aside>
+            </div>
+        </section>
+        <div className={view === "对话" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-glass-border px-4 py-2">
+                <button className="min-h-11 font-semibold" onClick={() => setView("我的角色")}>{card.name} · 查看角色</button>
+                <span className="truncate text-sm text-text-secondary">{turns.slice().reverse().find(turn => turn.exploration)?.exploration?.location || snapshot(place).location}</span>
+            </div>
+
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {voice ? <div className="flex flex-wrap items-center gap-x-3 px-4 text-sm">
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event=>{stopVoice();setSpoken(event.target.checked);}} />自动朗读角色对白</label>
+            <button type="button" className="flex min-h-11 items-center gap-1" disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(`你好，我是${voice.name}。`)}><Volume2 size={16} aria-hidden />试听音色</button>
+        </div> : <p className="text-sm text-text-secondary">{card.name}尚未绑定音色</p>}
+        {voiceStatus && <p role="status">{voiceStatus}</p>}
+        {clip && <audio ref={element} aria-label={`${card.name}对白`} className="w-full" controls src={clip.url} onPlaying={()=>clip.report("playing")} onEnded={()=>clip.report("completed")} onError={()=>clip.report("failed")} />}
         <section ref={transcript} aria-label="对话记录" tabIndex={0} aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain break-words p-4 md:p-6">
             <p>{card.first_mes}</p>
             {debug && <details className="text-sm text-text-secondary"><summary className="cursor-pointer py-3">{card.name} · 对玩家的状态</summary>
@@ -610,7 +657,6 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
                 </article>;
             })}
         </section>
-        {error && <p role="alert">{error}</p>}
         {!ended && place === "原场景" && (mode === "自动" || mode === "对话") && (
             <details className="shrink-0 px-4 text-sm">
                 <summary className="cursor-pointer py-2">玩家语气 · {deliveryFields.map(field => delivery[field.key]).filter(value => value !== "自动").join(" / ") || "自动"}</summary>
@@ -641,6 +687,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
             <input maxLength={1600} disabled={pending} className="min-h-[44px] min-w-0 flex-1 text-[16px] rounded border border-glass-border bg-surface p-2" aria-label="试玩提问" placeholder={place === "船上" ? "观察河面，或前往江宁城" : place === "江宁城" ? "查看码头" : "你亲自领教过雪痕客的剑法吗？"} value={question} onChange={e => setQuestion(e.target.value)} />
             <button type="submit" disabled={pending || syncing || !question.trim()} className="min-h-[44px] min-w-[44px] shrink-0 rounded border border-glass-border px-3 disabled:opacity-50">{pending ? "回复中…" : "发送"}</button>
         </form>}
+        </div>
         </div>
     </main>;
 }

@@ -29,10 +29,16 @@ it("resolves the same title against each script and rejects absent speakers", as
 
 it("opens both tavern sections before starting a conversation", async () => {
     render(<TavernPage />);
-    fireEvent.click(await screen.findByText("个人游戏区"));
+    const draft = await screen.findByLabelText("试玩提问");
+    fireEvent.change(draft,{target:{value:"留在输入框的草稿"}});
+    fireEvent.click(screen.getByRole("button", {name:"酒馆大厅"}));
+    expect(screen.getByText("选择开场")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", {name:"我的角色"}));
     expect(screen.getByText("近期关系记忆")).toBeVisible();
-    fireEvent.click(screen.getByText("剧本 NPC 人物库"));
+    fireEvent.click(screen.getByRole("button", {name:"创作管理"}));
     expect(screen.getByText("生成草稿")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", {name:/返回对话/}));
+    expect(screen.getByDisplayValue("留在输入框的草稿")).toBeVisible();
     expect(send).not.toHaveBeenCalled();
 });
 
@@ -69,7 +75,7 @@ it("opens a saved letter locally and includes the clue in a follow-up", async ()
     render(<TavernPage />);
     await screen.findByLabelText("试玩提问");
     fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:"桥在哪里？"}});
-    const title = screen.getByText("旧信");
+    const title = await screen.findByText("旧信");
     fireEvent.click(title);
     expect(title.closest("details")?.open).toBe(true);
     fireEvent.click(title);

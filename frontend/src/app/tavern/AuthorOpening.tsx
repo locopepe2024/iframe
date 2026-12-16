@@ -30,7 +30,7 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
     const [name, setName] = useState("江灼");
     const [draft, setDraft] = useState<Opening | null>(null);
     const [importStatus, setImportStatus] = useState("");
-    const [expanded, setExpanded] = useState(false);
+    const [expanded, setExpanded] = useState(true);
     useEffect(() => {
         const params = new URLSearchParams(location.search);
         setProjectId(params.get("projectId") || params.get("project") || "");

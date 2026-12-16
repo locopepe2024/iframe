@@ -20,15 +20,23 @@ export function PlayerJournal({name,scene,turns,encounters,branch}: Props) {
     const history = scene && person ? carryEncounters(scene,scene,encounters,turns).filter(item => item.speakerId === person.id) : [];
     const memories = person ? history.map(item => ({title:item.openingId === scene?.id ? "本场" : "此前场景", question:item.question, answer:item.answer, reason:item.relationship?.reason}))
         : lead.memories.map(item => ({title:"关系事件",question:"",answer:item.reason,reason:""}));
-    return <details className="rounded-lg border border-glass-border px-3">
+    return <details open className="rounded-lg border border-glass-border px-3">
         <summary className="cursor-pointer py-3">个人游戏区</summary>
         <p className="pb-2 text-sm text-text-secondary">{branch ? `分支 ${branch}` : "主线"} · {turns.length} 回合</p>
         <div className="grid min-w-0 gap-3 pb-3 text-sm">
             {scene && <p className="break-words text-text-secondary">{scene.source} · 我的身份：{scene.player}</p>}
-            <label>查看角色<select className="block min-h-11 w-full rounded border border-glass-border bg-surface px-2" value={person?.id ?? ""} onChange={event => setSelected(event.target.value)}>
-                <option value="">{name} · 主角</option>
-                {roster.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+                {[{id:"",name},...roster].map(item => {
+                    const values = item.id && scene ? npcStanding({...scene,npcs:roster.filter(member => member.id === item.id)},encounters,turns)[0] : lead;
+                    return <button type="button" key={item.id} aria-pressed={(person?.id ?? "") === item.id} onClick={() => setSelected(item.id)}
+                        className="min-w-0 overflow-hidden rounded-xl border border-glass-border text-left hover:bg-surface aria-pressed:ring-2 aria-pressed:ring-current">
+                        <span aria-hidden="true" className="flex h-28 items-center justify-center bg-surface text-4xl font-semibold md:h-40">{item.name.slice(0,1)}</span>
+                        <span className="block truncate px-3 pt-3 font-semibold">{item.name}</span>
+                        <span className="block px-3 pb-3 text-xs text-text-secondary">{item.id ? "在场人物" : "主角"} · 信任 {values.trust}</span>
+                    </button>;
+                })}
+            </div>
+            <h3 className="mt-3 text-base font-semibold">{person?.name ?? name} · 角色详情</h3>
             <dl className="grid grid-cols-3 gap-2">
                 {Object.entries({信任:status.trust,好感:status.affection,戒备:status.guard}).map(([label,value]) => <div key={label} className="rounded bg-surface p-2 text-center"><dt>{label}</dt><dd className="text-lg tabular-nums">{value}</dd></div>)}
             </dl>
