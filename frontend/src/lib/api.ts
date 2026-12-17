@@ -273,6 +273,7 @@ export interface AssetImageReviewRequest {
     batch_size: number;
     model_name?: string;
     aspect_ratio?: string;
+    resolution?: "1K" | "2K";
     reference?: AssetLibraryReference;
     references?: AssetLibraryReference[];
     image_generation_mode: "text" | "reference";
@@ -283,7 +284,10 @@ export interface AssetImageReviewRequest {
     edit_mode?: ImageEditMode;
 }
 
+export type AssetReviewApproval = string | Pick<AssetImageReviewProjection, "fingerprint" | "aspect_ratio" | "resolution">;
+
 export interface AssetImageReviewProjection {
+    resolution?: "1K" | "2K" | null;
     positive_prompt: string;
     negative_prompt: string;
     selected_model_id: string;
@@ -1453,7 +1457,7 @@ export const api = {
         return res.data;
     },
 
-    generateAsset: async (scriptId: string, assetId: string, assetType: string, stylePreset: string, stylePrompt?: string, generationType: string = "all", prompt: string = "", applyStyle: boolean = true, negativePrompt: string = "", batchSize: number = 1, modelName?: string, aspectRatio?: string, reference?: AssetLibraryReference, references?: AssetLibraryReference[], imageGenerationMode: "text" | "reference" = "text", preservePrompt: boolean = false, expectedReviewFingerprint?: string, sceneTool?: import("@/components/modules/SceneImageTools").SceneToolParams) => {
+    generateAsset: async (scriptId: string, assetId: string, assetType: string, stylePreset: string, stylePrompt?: string, generationType: string = "all", prompt: string = "", applyStyle: boolean = true, negativePrompt: string = "", batchSize: number = 1, modelName?: string, aspectRatio?: string, reference?: AssetLibraryReference, references?: AssetLibraryReference[], imageGenerationMode: "text" | "reference" = "text", preservePrompt: boolean = false, expectedReviewFingerprint?: AssetReviewApproval, sceneTool?: import("@/components/modules/SceneImageTools").SceneToolParams) => {
         const res = await axios.post(`${API_URL}/projects/${scriptId}/assets/generate`, {
             asset_id: assetId,
             asset_type: assetType,
@@ -1465,11 +1469,12 @@ export const api = {
             negative_prompt: negativePrompt,
             batch_size: batchSize,
             model_name: modelName,
-            aspect_ratio: aspectRatio,
+            aspect_ratio: typeof expectedReviewFingerprint === "object" ? expectedReviewFingerprint.aspect_ratio : aspectRatio,
+            resolution: typeof expectedReviewFingerprint === "object" ? expectedReviewFingerprint.resolution : undefined,
             ...(reference ? { reference } : {}),
             ...(references?.length ? { references } : {}),
             image_generation_mode: imageGenerationMode,
-            ...(expectedReviewFingerprint ? { expected_review_fingerprint: expectedReviewFingerprint } : {}),
+            ...(expectedReviewFingerprint ? { expected_review_fingerprint: typeof expectedReviewFingerprint === "string" ? expectedReviewFingerprint : expectedReviewFingerprint.fingerprint } : {}),
             preserve_prompt: preservePrompt,
             ...(sceneTool ? { scene_tool: sceneTool } : {}),
         });

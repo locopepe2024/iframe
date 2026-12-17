@@ -411,7 +411,15 @@ function PlatformReferenceReviewQueue() {
             {resource.provenance.source_url && <div><dt className="inline font-medium">来源网址：</dt> <dd className="inline break-all">{resource.provenance.source_url}</dd></div>}
             {typeof resource.payload?.media_sha256 === "string" && <div><dt className="inline font-medium">图片 SHA-256：</dt> <dd className="inline break-all font-mono">{resource.payload.media_sha256}</dd></div>}
           </dl>
+            {resource.kind === "worldbook" ? <details className="min-w-0 rounded-lg border border-glass-border p-3">
+              <summary className="cursor-pointer">世界书 · 第 {resource.revision} 版 · 核对送审内容</summary>
+              {typeof resource.worldbook_preview === "string" ? <>
+                <pre className="my-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{resource.worldbook_preview}</pre>
           <button type="button" disabled={publishing === resource.platform_resource_id} onClick={() => void promote(resource)} className="mt-4 w-full glass-button font-semibold disabled:opacity-50">{publishing === resource.platform_resource_id ? t("reviewPublishing") : t("reviewPublish")}</button>
+              </> : <p role="alert">{String(resource.worldbook_error || "快照不可用，无法上架")}</p>}
+            </details> : (
+          <button type="button" disabled={publishing === resource.platform_resource_id} onClick={() => void promote(resource)} className="mt-4 w-full glass-button font-semibold disabled:opacity-50">{publishing === resource.platform_resource_id ? t("reviewPublishing") : t("reviewPublish")}</button>
+            )}
         </article>)}
         </div>}
       </>}

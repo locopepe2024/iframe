@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import clsx from "clsx";
 import IFrameBranding from "./IFrameBranding";
 import { isTauri } from "@/lib/transport";
+import { WorldBookLinks } from "./WorldBookLinks";
 import { HOME_HASH, WORKSPACE_HASH } from "@/lib/appRoutes";
 import PlaygroundSessionSubnav from "@/components/modules/playground/PlaygroundSessionSubnav";
 import { APP_VERSION_LABEL } from "@/generated/appVersion";
@@ -118,6 +119,7 @@ export default function GlobalSidebar({ activeTab, onTabChange }: GlobalSidebarP
           </div>
         ))}
         {!isTauri() && <a href="/interactive-story" title="互动故事" className="rounded-lg px-3 py-2 text-text-secondary hover:bg-hover-bg">{collapsed ? "故事" : "互动故事"}</a>}
+        {!isTauri() && <WorldBookLinks compact={collapsed} />}
         {!isTauri() && <details>
           <summary className="cursor-pointer px-3 py-2 text-text-secondary" title="青溪镇酒馆">{collapsed ? "酒馆" : "武林传 · 青溪镇酒馆"}</summary>
           <div className="flex flex-col gap-1 pl-3 text-sm">

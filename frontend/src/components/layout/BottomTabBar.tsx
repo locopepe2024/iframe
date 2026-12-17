@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import clsx from "clsx";
 import { MessagesSquare, MoreHorizontal } from "lucide-react";
 import { isTauri } from "@/lib/transport";
+import { WorldBookLinks } from "./WorldBookLinks";
 import { GLOBAL_NAV_ITEMS, type GlobalTab } from "./GlobalSidebar";
 
 /**
@@ -73,6 +74,7 @@ export default function BottomTabBar({
       {moreOpen && (
         <div role="menu" className="absolute bottom-[calc(100%+8px)] right-2 max-h-[75dvh] w-52 overflow-y-auto rounded-lg border border-glass-border bg-elevated p-1.5 shadow-xl">
           {!isTauri() && <a role="menuitem" href="/interactive-story" className="flex min-h-11 items-center px-3 text-sm hover:bg-hover-bg">互动故事</a>}
+          {!isTauri() && <WorldBookLinks mobile />}
           {!isTauri() && <a role="menuitem" href="/tavern" className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm text-foreground hover:bg-hover-bg">
             <MessagesSquare size={18} className="text-text-muted" />
             青溪镇酒馆

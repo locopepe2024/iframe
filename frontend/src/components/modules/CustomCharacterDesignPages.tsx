@@ -24,7 +24,7 @@ type Props = {
     onDiscover: (candidate: MaterialCandidate) => void;
     onRefreshReferences: () => void;
     onSave?: (attributes: Record<string, unknown>) => void | Promise<void>;
-    onGenerate: (type: string, prompt: string, applyStyle: boolean, negative: string, batchSize: number, references?: AssetLibraryReference[], mode?: 'text' | 'reference', fingerprint?: string) => void;
+    onGenerate: (type: string, prompt: string, applyStyle: boolean, negative: string, batchSize: number, references?: AssetLibraryReference[], mode?: 'text' | 'reference', fingerprint?: import("@/lib/api").AssetReviewApproval) => void;
     generatingTypes: Array<{ type: string; batchSize?: number }>;
     previewLocator: any;
     onDelete: (id: string) => Promise<void>;
@@ -162,7 +162,7 @@ export default function CustomCharacterDesignPages(props: Props) {
             editor={<><p className="mt-3 text-xs text-text-secondary">下方内容为本页实际提交提示词，可继续修改。</p><div ref={setEditorHost} className="relative mt-3" />{error && <p role="alert" className="text-sm text-status-failed-fg">{error}</p>}</>}
             onBack={() => setReviewBase(null)} onConfirm={review => void operation(async () => {
                 await persist(); setReviewBase(null);
-                props.onGenerate(request.generation_type, request.prompt, false, request.negative_prompt, request.batch_size, request.references || [], request.image_generation_mode, review.fingerprint);
+                props.onGenerate(request.generation_type, request.prompt, false, request.negative_prompt, request.batch_size, request.references || [], request.image_generation_mode, review.resolution ? review : review.fingerprint);
             })} />}
     </>;
 }

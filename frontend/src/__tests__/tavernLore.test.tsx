@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parsePerformance } from "../app/tavern/performance";
 import TavernPage from "../app/tavern/page";
-import InteractiveStory from "../app/interactive-story/page";
+import { DesignCatalog as InteractiveStory } from "../app/worldbook-design/DesignCatalog";
 import after from "../app/tavern/2-江灼·交手后.json";
 import { destinations } from "../app/tavern/sceneRules";
 
@@ -352,7 +352,7 @@ it("keeps one session across the duel, refusal, departure and next opening",asyn
     expect(rows.map(row=>row.turn)).toEqual([1,2,3,4]);
     expect(rows[2]).toMatchObject({dialogue:{speaker:"江灼"},action:{actor:"江灼"},narration:expect.stringContaining("离开"),state_delta:{exit:"江灼"},scene:{npcs:[{present_in_scene:false},{present_in_scene:true}]}});
 });
-vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[]}, authenticatedFetch: (url:string,options:unknown) => url.endsWith("/tavern/player") ? Promise.resolve({ok:true,json:async () => ({player:"a".repeat(64)})}) : send(url,options), getApiKeyIdentity: () => "test" }));
+vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[], getProjects:async()=>[]}, authenticatedFetch: (url:string,options:unknown) => url.endsWith("/tavern/player") ? Promise.resolve({ok:true,json:async () => ({player:"a".repeat(64)})}) : send(url,options), getApiKeyIdentity: () => "test" }));
 
 it("guides angry delivery only for spoken turns and preserves the model's punctuation", async () => {
     window.history.replaceState(null, "", "/tavern#before");

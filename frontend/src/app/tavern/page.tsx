@@ -147,6 +147,8 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState("");
     const [encounters, setEncounters] = useState<Encounter[]>([]);
+    const [episodeScope,setEpisodeScope] = useState("");
+
     const [saved, setSaved] = useState<Opening[]>([]);
     const session = useRef("");
     const sequence = useRef(0);
@@ -212,7 +214,12 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         if (identity !== playtestPrefix()) return;
         const next = [...saved, opening];
         try {
-            if (getApiKeyIdentity()) localStorage.setItem("tavern.openings.v3." + player, JSON.stringify(next));
+            if (getApiKeyIdentity()) {
+                const storage = "tavern.openings.v3." + player;
+                const existing = JSON.parse(localStorage.getItem(storage) || "[]");
+                if (!Array.isArray(existing)) throw new Error("Invalid openings");
+                localStorage.setItem(storage, JSON.stringify([...existing,opening]));
+            }
             setSaved(next);
             selectScene(cards.length + saved.length);
             setView("对话");
@@ -485,20 +492,33 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         }
     }
     useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const episode = params.get("storyEpisode") || "";
+        const series = params.get("storySeries") || "";
+        const world = series.startsWith("project:") ? series : "series:"+series;
+        setEpisodeScope(episode);
+
+        if (episode) {
+            setDirectory("/interactive-story?"+new URLSearchParams({book:series,chapter:episode}));
+            setView("创作管理");
+        }
         let restored: Opening[] = [];
         try {
             const data = JSON.parse(getApiKeyIdentity() ? localStorage.getItem("tavern.openings.v3." + player) || "[]" : "[]");
-            if (Array.isArray(data)) setSaved(restored = data.filter(d => d && typeof d.name === "string" && typeof d.source === "string" && typeof d.greeting === "string" && Array.isArray(d.facts)));
+            if (Array.isArray(data)) setSaved(restored = data.filter(d => d && (episode ? d.scriptId===world && d.episodeId===episode && (!params.has("storyScene") || d.sceneId===params.get("storyScene")) : !d.episodeId) && typeof d.name === "string" && typeof d.source === "string" && typeof d.greeting === "string" && Array.isArray(d.facts)));
         } catch { setError("无法读取已保存的开场。"); }
         const chooseOpening = () => {
             if (identity !== playtestPrefix()) return;
             const key = JSON.stringify(["tavern.session.v2", player, location.search, location.hash]);
             setResumeKey(key);
             if (!getApiKeyIdentity()) return;
-            selectScene(location.hash === "#scout" ? 2 : location.hash === "#after" ? 1 : 0);
+            if (episode) {
+                const first = restored.findIndex(item => !params.has("storyScene") || item.sceneId === params.get("storyScene"));
+                if (first >= 0) selectScene(cards.length + first);
+            } else selectScene(location.hash === "#scout" ? 2 : location.hash === "#after" ? 1 : 0);
             try {
                 const state = JSON.parse(sessionStorage.getItem(key) || "null");
-                if (!state || !Number.isInteger(state.scene) || (!cards[state.scene] && (!state.openingId || restored[state.scene-cards.length]?.id !== state.openingId)) || !Array.isArray(state.turns)
+                if (!state || (episode && state.scene < cards.length) || !Number.isInteger(state.scene) || (!cards[state.scene] && (!state.openingId || restored[state.scene-cards.length]?.id !== state.openingId)) || !Array.isArray(state.turns)
                     || !Array.isArray(state.timeline) || typeof state.question !== "string"
                     || !["原场景", "船上", "江宁城"].includes(state.place)) return;
                 const active = new URLSearchParams(location.search).get("party") === "1"
@@ -526,34 +546,40 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         window.addEventListener("hashchange", chooseOpening);
         return () => window.removeEventListener("hashchange", chooseOpening);
     }, []);
-    const [view,setView] = useState(() => typeof window !== "undefined" && new URLSearchParams(location.search).has("storyEpisode") ? "创作管理" : "对话");
+    const [view,setView] = useState("对话");
     const transcript = useRef<HTMLElement>(null);
     useEffect(() => {
         const pane = transcript.current;
         if (pane) pane.scrollTop = pane.scrollHeight;
     }, [turns.length]);
-    return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden">
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-glass-border px-4 py-2">
-            <nav aria-label="酒馆导航" className="flex max-w-full gap-1 overflow-x-auto text-sm">
+    const emptyEpisode = Boolean(episodeScope && !draft);
+    return <main className="mx-auto flex h-[100dvh] max-w-6xl flex-col overflow-hidden md:grid md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-glass-border px-4 py-2 md:row-span-full md:flex-col md:items-stretch md:justify-start md:border-r md:overflow-y-auto">
+            <nav aria-label="酒馆导航" className="flex max-w-full gap-1 overflow-x-auto text-sm md:flex-col">
+                <a className="shrink-0 py-3 font-semibold" href="/interactive-story">互动故事</a>
+                {episodeScope && <a className="shrink-0 py-3 md:pl-3" href={directory}>作品与剧集</a>}
+                <div className="flex shrink-0 gap-1 border-l border-glass-border pl-2 md:ml-3 md:flex-col">
+                <span className="py-3 text-text-secondary">当前场次</span>
                 {(["酒馆大厅","本场人物","剧情存档","创作管理"] as const).map(label => <button type="button" key={label} aria-pressed={view === label}
-                    className="min-h-11 shrink-0 rounded-lg px-3 hover:bg-surface aria-pressed:bg-surface aria-pressed:font-semibold" onClick={() => setView(view === label ? "对话" : label)}>{label}</button>)}
+                    className="min-h-11 shrink-0 rounded-lg px-3 hover:bg-surface aria-pressed:bg-surface aria-pressed:font-semibold" disabled={emptyEpisode && label !== "创作管理" && label !== "酒馆大厅"} onClick={() => setView(view === label && !emptyEpisode ? "对话" : label)}>{label}</button>)}
+                </div>
             </nav>
-            {view !== "对话" && <button className="min-h-11 text-sm" onClick={() => setView("对话")}>返回对话 · {card.name}</button>}
+            {view !== "对话" && !emptyEpisode && <button className="min-h-11 text-sm" onClick={() => setView("对话")}>返回对话 · {card.name}</button>}
         </header>
         {error && <p role="alert">{error}</p>}
         <section hidden={view === "对话"} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-7">
             {view === "酒馆大厅" && <div className="space-y-5">
                 <div className="flex items-center justify-between"><h1 className="text-2xl font-semibold">酒馆大厅</h1><a href={directory}>返回故事目录</a></div>
-                <button className="w-full rounded-xl border border-glass-border bg-surface p-5 text-left" onClick={() => setView("对话")}>
+                {emptyEpisode ? <button className="min-h-11 rounded-lg bg-primary px-4" onClick={()=>setView("创作管理")}>当前场次暂无开场，前往创作管理</button> : <button className="w-full rounded-xl border border-glass-border bg-surface p-5 text-left" onClick={() => setView("对话")}>
                     <span className="text-sm text-text-secondary">{branch ? `分支 ${branch}` : "主线"} · {turns.length} 回合</span>
                     <strong className="my-2 block text-xl">{draft?.source || card.creator_notes} · {card.name}</strong>
                     <span className="mb-4 block line-clamp-2">{turns.at(-1)?.reply || card.first_mes}</span>
                     {turns.length ? "继续故事" : "进入故事"} →
-                </button>
+                </button>}
                 <h2 className="text-lg font-semibold">选择开场</h2>
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {[...cards.map(item => ({name:item.name,title:item.creator_notes,excerpt:item.first_mes})),...saved.map(item => ({name:item.name,title:item.source,excerpt:item.greeting}))].map((story,index) =>
-                        <button key={index} disabled={pending || syncing} className="flex min-w-0 flex-col items-start gap-3 rounded-xl border border-glass-border p-4 text-left hover:bg-surface" onClick={() => {
+                        episodeScope && index < cards.length ? null : <button key={index} disabled={pending || syncing} className="flex min-w-0 flex-col items-start gap-3 rounded-xl border border-glass-border p-4 text-left hover:bg-surface" onClick={() => {
                             if (index !== scene) {
                                 if ((turns.length || question) && !window.confirm("切换开场会清除当前未保存的进度和输入，继续吗？")) return;
                                 selectScene(index);
@@ -615,7 +641,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         </fieldset>
         <label className="flex flex-wrap items-center gap-3">切换开场
             <select className="max-w-full rounded border border-glass-border bg-surface p-2" disabled={pending} value={scene} onChange={e => selectScene(Number(e.target.value))}>
-                {cards.map((c, i) => <option key={i} value={i}>{c.creator_notes}</option>)}
+                {!episodeScope && cards.map((c, i) => <option key={i} value={i}>{c.creator_notes}</option>)}
                 {saved.map((d,i) => <option key={cards.length+i} value={cards.length+i}>{d.source} · {d.name}</option>)}
             </select>
         </label>

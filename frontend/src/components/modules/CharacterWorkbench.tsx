@@ -330,7 +330,7 @@ interface CharacterWorkbenchProps {
     onUpdateDescription: (desc: string) => void;
     onUpdateAttributes?: (attributes: Record<string, unknown>) => void | Promise<void>;
     onRename?: (name: string) => Promise<void>;
-    onGenerate: (type: string, prompt: string, applyStyle: boolean, negativePrompt: string, batchSize: number, references?: AssetLibraryReference[], imageGenerationMode?: "text" | "reference", reviewFingerprint?: string) => void;
+    onGenerate: (type: string, prompt: string, applyStyle: boolean, negativePrompt: string, batchSize: number, references?: AssetLibraryReference[], imageGenerationMode?: "text" | "reference", reviewFingerprint?: import("@/lib/api").AssetReviewApproval) => void;
     generatingTypes: { type: string; batchSize: number }[];
     stylePrompt?: string;
     styleNegativePrompt?: string;
@@ -1772,7 +1772,7 @@ export default function CharacterWorkbench({ asset, seriesId, onClose, onUpdateD
                     setPendingImageReview(null);
                     onGenerate(request.generation_type, request.prompt, false, request.negative_prompt,
                         request.batch_size, request.reference ? [request.reference] : request.references || [],
-                        request.image_generation_mode, review.fingerprint);
+                        request.image_generation_mode, review.resolution ? review : review.fingerprint);
                 }}
             />}
         </div>

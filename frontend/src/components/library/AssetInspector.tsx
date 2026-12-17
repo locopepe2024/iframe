@@ -397,7 +397,7 @@ export default function AssetInspector({
         [],
         "text",
         true,
-        approved.review.fingerprint,
+        approved.review.resolution ? approved.review : approved.review.fingerprint,
       );
       const taskId = (resp as { _task_id?: string } | undefined)?._task_id;
       let taskAsset: any;

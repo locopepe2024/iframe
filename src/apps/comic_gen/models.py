@@ -223,6 +223,7 @@ class AssetImageSubmissionSnapshot(BaseModel):
     positive_prompt: str
     negative_prompt: str = ""
     selected_model_id: str
+    resolution: Optional[Literal["1K", "2K"]] = None
     aspect_ratio: str
     generation_type: str
     batch_size: int = Field(1, ge=1)
