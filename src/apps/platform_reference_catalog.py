@@ -759,9 +759,9 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
     public = {key: snapshot[key] for key in ('name', 'player', 'greeting')}
     npcs = [{key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona', 'voiceId')}
             for npc in snapshot.get('npcs', []) if isinstance(npc, dict) and npc.get('name')]
-    facts = [dict(quote=fact['quote'], text=fact['text']) for fact in snapshot.get('facts', [])
+    facts = [dict(quote=fact['text'], text=fact['text']) for fact in snapshot.get('facts', [])
              if isinstance(fact, dict) and fact.get('public') is True
-             and isinstance(fact.get('quote'), str) and isinstance(fact.get('text'), str)]
+             and isinstance(fact.get('text'), str) and fact['text'].strip()]
     return {**public, 'id': release['platform_resource_id'], 'scriptId': release['work_key'],
             'episodeId': episode, 'source': release['title'], 'excerpt': public['greeting'],
             'leadPersona': snapshot.get('leadPersona', ''), 'leadVoice': snapshot.get('leadVoice', ''),

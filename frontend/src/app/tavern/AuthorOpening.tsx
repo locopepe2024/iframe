@@ -25,7 +25,7 @@ export type Opening = {
     episodeId?: string; sceneId?: string;
     leadPersona?: string; leadVoice?: string; leadAsset?: string; id?: string; scriptId?: string; scriptName?: string; npcs?: ScriptNpc[];
     source: string; excerpt: string; name: string; player: string; cast: string;
-    greeting: string; facts: { quote: string; text: string }[];
+    greeting: string; facts: { quote: string; text: string; public?: boolean }[];
 };
 
 function displayName(item: {name?:string; title?:string}) {
@@ -289,7 +289,13 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
                 <button type="button" className="min-h-11" onClick={() => setDraft({...draft,npcs:[...roster,newNpc("")]})}>添加 NPC</button>
                 {invalid && <p role="alert">请填写姓名，姓名和别称不能重复或与主角重名。已有角色请从人物库引用。</p>}
             </fieldset>
-            {draft.facts.map((fact,i) => <div key={i}><blockquote>{fact.quote}</blockquote><label>角色可知事实 {i+1}<textarea className={field} value={fact.text} onChange={e => setDraft({...draft,facts:draft.facts.map((f,j)=>j===i?{...f,text:e.target.value}:f)})}/></label><button onClick={() => setDraft({...draft,facts:draft.facts.filter((_,j)=>j!==i)})}>移除此条</button></div>)}
+            {draft.facts.map((fact,i) => <div key={i}><blockquote>{fact.quote}</blockquote>
+                <label className="flex min-h-11 items-center gap-2">
+                    <input type="checkbox" checked={fact.public === true} onChange={event => {
+                        const visible = event.target.checked;
+                        setDraft({...draft, facts:draft.facts.map((entry,index) => index === i ? {...entry, public:visible} : entry)});
+                    }}/>向玩家公开事实 {i+1} 的编辑内容（不附带原文）
+                </label><label>角色可知事实 {i+1}<textarea className={field} value={fact.text} onChange={e => setDraft({...draft,facts:draft.facts.map((f,j)=>j===i?{...f,text:e.target.value}:f)})}/></label><button onClick={() => setDraft({...draft,facts:draft.facts.filter((_,j)=>j!==i)})}>移除此条</button></div>)}
             <button type="button" disabled={!draft.greeting.trim() || !draft.player.trim() || invalid} onClick={()=>onSave({...draft,scriptId:scriptId || openingId(),scriptName:scripts.get(scriptId) || scriptName.trim() || draft.source,id:openingId(),cast:[draft.name,...roster.filter(person => person.present).map(person => person.name.trim())].join("、"),facts:draft.facts.filter(f=>f.text.trim())})}>保存并试玩</button>
         </>}
         </div></fieldset></details>;

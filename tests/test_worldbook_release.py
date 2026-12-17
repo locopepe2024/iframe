@@ -65,7 +65,11 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: owner == 'author')
     def release(text):
         item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
-            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'facts':['秘密']},
+            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'facts':[
+                {'quote':'秘密原文', 'text':'港口有雾', 'public':True},
+                {'quote':'船舱', 'text':'秘密地点'},
+                {'quote':'钥匙', 'text':'秘密线索', 'public':False},
+            ]},
             rights_confirmed=True, path=path)
         catalog.promote_resource(item['platform_resource_id'], 'reviewer', item['provenance']['content_sha256'], path)
         return item['episode_key']
@@ -80,6 +84,7 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
 
     initial = open_for(player)
     assert '秘密' not in str(initial)
+    assert initial['facts'] == [{'quote':'港口有雾', 'text':'港口有雾'}]
     slot = 'a' * 64
     state = agent_api.TavernCheckpoint(turns=[{'question':'私密对话', 'reply':'回答', 'emotion':'高兴',
         'choices':['去码头','留在原地'], 'motivation':{'goal':'等船'}, 'mediaIds':['image_1']}],
