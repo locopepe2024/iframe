@@ -1,35 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, authenticatedFetch, API_URL, getApiKeyIdentity } from "@/lib/api";
+import { api, getApiKeyIdentity } from "@/lib/api";
 
 type Episode = { id: string; title: string; number: number; revision: number };
 type Work = { id: string; title: string; episodes: Episode[] };
 
 export default function InteractiveStory() {
-    const [game, setGame] = useState<{episode:string; title:string; version:string; player:string; name:string; greeting:string; turns:{question:string; reply:string}[]}|null>(null);
-    const [question, setQuestion] = useState("");
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
-    async function play(episode:string, message?:string) {
-        if (busy) return;
-        const owner = getApiKeyIdentity();
-        setBusy(true);
-        setError("");
-        try {
-            const endpoint = message ? "chat/published" : `saves/${encodeURIComponent(episode)}/open`;
-            const response = await authenticatedFetch(`${API_URL}/agent/tavern/${endpoint}`, {
-                method:"POST", headers:{"Content-Type":"application/json"},
-                body: message ? JSON.stringify({episode,version:game?.version,question:message}) : undefined,
-            });
-            if (!response.ok) throw new Error();
-            const state = await response.json();
-            if (owner !== getApiKeyIdentity()) return;
-            setGame({...state,episode});
-            setQuestion("");
-        } catch { setError("无法确认进度，请重新读取存档。"); }
-        finally { setBusy(false); }
-    }
     const [works, setWorks] = useState<Work[]>([]);
     const [selected, setSelected] = useState("");
     const [status, setStatus] = useState("正在读取已发布故事…");
@@ -40,7 +17,7 @@ export default function InteractiveStory() {
         setSelected(new URLSearchParams(location.search).get("book") || "");
         setWorks([]);
         setStatus("正在读取已发布故事…");
-        const reload = () => { setGame(null); setQuestion(""); setAttempt(value => value + 1); };
+        const reload = () => { setAttempt(value => value + 1); };
         window.addEventListener("iframe:workspace-identity-changed", reload);
         api.getPlatformReferenceLibrary("", "worldbook").then(catalog => {
             if (!active || identity !== getApiKeyIdentity()) return;
@@ -76,19 +53,8 @@ export default function InteractiveStory() {
         {!selected && <div className="grid gap-3 sm:grid-cols-2">{works.map(work => <a className={tile} key={work.id} href={"/interactive-story?book=" + encodeURIComponent(work.id)}>
             <h2 className="font-semibold">{work.title}</h2><p>已发布 {work.episodes.length} 集</p>
         </a>)}</div>}
-        {error && <p role="alert">{error}</p>}
-        {game && <section className="space-y-4">
-            <h2>{game.title} · 你的身份：{game.player}</h2>
-            <p>{game.name}：{game.greeting}</p>
-            {game.turns.map((turn,index) => <div key={index} className={tile}><p>我：{turn.question}</p><p>{game.name}：{turn.reply}</p></div>)}
-            <form onSubmit={event => {event.preventDefault(); if (question.trim()) void play(game.episode,question.trim());}}>
-                <input aria-label="对话" className="w-full rounded border p-3 bg-transparent" disabled={busy} maxLength={1600} value={question} onChange={event => setQuestion(event.target.value)} />
-                <button className="min-h-11 px-4" disabled={busy || !question.trim()}>发送</button>
-                <button type="button" disabled={busy} onClick={() => play(game.episode)}>重新读取存档</button>
-            </form>
-        </section>}
-        {current && !game && <ol className="space-y-3">{current.episodes.map(episode => <li key={episode.id} className={tile}>
-            <button className="float-right min-h-11 px-3" disabled={busy} onClick={() => play(episode.id)}>开始 / 继续</button>
+        {current && <ol className="space-y-3">{current.episodes.map(episode => <li key={episode.id} className={tile}>
+            <a className="float-right min-h-11 px-3" href={"/tavern?" + new URLSearchParams({book:current.id, published:episode.id})}>开始 / 继续</a>
             {episode.number > 0 && <span>第 {episode.number} 集 · </span>}{episode.title} <small>第 {episode.revision} 版</small>
         </li>)}</ol>}
     </main>;

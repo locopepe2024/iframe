@@ -71,14 +71,28 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
         return item['episode_key']
 
     episode = release('你好')
-    play = agent_api._published_game
-    initial = play('player', episode)
+    from types import SimpleNamespace
+    player = SimpleNamespace(owner_profile_id='player')
+    author = SimpleNamespace(owner_profile_id='author')
+
+    def open_for(account):
+        return agent_api.open_published_game(episode, account, agent_api._tavern_player(account))
+
+    initial = open_for(player)
     assert '秘密' not in str(initial)
-    saved = play('player', episode, (initial['version'], '私密对话', '回答'))
+    slot = 'a' * 64
+    state = agent_api.TavernCheckpoint(turns=[{'question':'私密对话', 'reply':'回答', 'emotion':'高兴',
+        'choices':['去码头','留在原地'], 'motivation':{'goal':'等船'}, 'mediaIds':['image_1']}],
+        place='原场景', ended=False, timeline=['到达码头'], positions={'钥匙':'甲'})
+    saved = agent_api.write_tavern_save(slot, state, ctx=player)
     release('新版')
-    assert play('player', episode) == saved
-    author = play('author', episode)
-    assert author['greeting'] == '新版' and not author['turns']
-    with pytest.raises(agent_api.HTTPException) as stale:
-        play('author', episode, (saved['version'], '旧档', '回答'))
-    assert stale.value.status_code == 409
+    assert open_for(player) == initial
+    assert open_for(author)['greeting'] == '新版'
+    assert agent_api.read_tavern_save(slot, player) == {**saved, 'state':state.model_dump(exclude_none=True)}
+    with pytest.raises(agent_api.HTTPException) as missing:
+        agent_api.read_tavern_save(slot, author)
+    assert missing.value.status_code == 404
+    with pytest.raises(agent_api.HTTPException) as switched:
+        agent_api.open_published_game(episode, author, agent_api._tavern_player(player))
+    assert switched.value.status_code == 409
+    database.close()

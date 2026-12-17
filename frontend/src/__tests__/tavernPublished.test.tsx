@@ -22,4 +22,7 @@ it("groups released episodes and excludes unpublished revisions", async () => {
     const episodes = await screen.findAllByRole("listitem");
     expect(episodes.map(item => item.textContent?.includes("第一集"))).toEqual([true, false]);
     expect(screen.queryByText(/未公开|旧版/)).toBeNull();
+    expect(screen.getAllByRole("link", {name:"开始 / 继续"}).map(link => link.getAttribute("href"))).toEqual([
+        "/tavern?book=fog&published=one", "/tavern?book=fog&published=two",
+    ]);
 });

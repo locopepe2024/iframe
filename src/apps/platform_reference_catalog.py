@@ -744,7 +744,7 @@ def _verified_worldbook(resource: dict[str, Any], path: Path) -> dict[str, Any]:
     return snapshot
 
 
-def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH) -> dict[str, str]:
+def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH) -> dict[str, Any]:
     versions = [item for item in _read_manifest(path)['resources']
                 if item.get('kind') == 'worldbook' and item.get('episode_key') == episode]
     active = next((item for item in versions if item['status'] == 'active'), None)
@@ -756,8 +756,16 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
     if not release:
         raise ValueError('存档版本不可用')
     snapshot = _verified_worldbook(release, path)
-    return {'release': release['platform_resource_id'], 'title': release['title'],
-            **{key: snapshot[key] for key in ('name', 'player', 'greeting')}}
+    public = {key: snapshot[key] for key in ('name', 'player', 'greeting')}
+    npcs = [{key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona', 'voiceId')}
+            for npc in snapshot.get('npcs', []) if isinstance(npc, dict) and npc.get('name')]
+    facts = [dict(quote=fact['quote'], text=fact['text']) for fact in snapshot.get('facts', [])
+             if isinstance(fact, dict) and fact.get('public') is True
+             and isinstance(fact.get('quote'), str) and isinstance(fact.get('text'), str)]
+    return {**public, 'id': release['platform_resource_id'], 'scriptId': release['work_key'],
+            'episodeId': episode, 'source': release['title'], 'excerpt': public['greeting'],
+            'leadPersona': snapshot.get('leadPersona', ''), 'leadVoice': snapshot.get('leadVoice', ''),
+            'cast': public['name'], 'npcs': npcs, 'facts': facts}
 
 
 def submit_worldbook_candidate(*, creator_profile_id: str, series_id: str, episode_id: str,

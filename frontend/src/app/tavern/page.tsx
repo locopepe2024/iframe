@@ -110,10 +110,33 @@ export default function TavernPage() {
         };
     }, [retry]);
     if (!account) return failed ? <button onClick={() => setRetry(value => value+1)}>无法确认玩家身份，点击重试</button> : <p role="status">正在读取个人游戏区…</p>;
-    return <PlayerGame key={account.player+account.workspace} identity={account.workspace} player={account.player} />;
+    return <GameSource key={account.player+account.workspace} identity={account.workspace} player={account.player} />;
 }
 
-function PlayerGame({identity,player}: {identity:string; player:string}) {
+function GameSource({identity,player}: {identity:string; player:string}) {
+    const episode = new URLSearchParams(location.search).get("published");
+    const [opening, setOpening] = useState<Opening | null>(null);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        if (episode === null) return;
+        const controller = new AbortController();
+        async function load() {
+            const response = await authenticatedFetch(`${API_URL}/agent/tavern/saves/${encodeURIComponent(episode || "")}/open?player=${player}`, {
+                method: "POST", cache: "no-store", signal: controller.signal,
+            });
+            if (!response.ok) throw new Error();
+            const source = await response.json();
+            if (!source.id || source.episodeId !== episode || !Array.isArray(source.facts)) throw new Error();
+            if (!controller.signal.aborted && identity === playtestPrefix()) setOpening(source);
+        }
+        load().catch(() => { if (!controller.signal.aborted) setFailed(true); });
+        return () => controller.abort();
+    }, [episode, identity, player]);
+    if (episode !== null && !opening) return failed ? <p role="alert">剧集暂不可用。<a href="/interactive-story">返回故事大厅</a></p> : <p role="status">正在读取剧集版本…</p>;
+    return <PlayerGame identity={identity} player={player} published={opening} />;
+}
+
+function PlayerGame({identity,player,published}: {identity:string; player:string; published:Opening | null}) {
     const playerPrefix = `tavern.playtest.v3.${player}.`;
     const [branch,setBranch] = useState("");
     const [directory,setDirectory]=useState("/interactive-story");
@@ -123,14 +146,14 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
         const chapter=params.get("chapter") || params.get("storyEpisode");
         if(book && chapter) setDirectory("/interactive-story?"+new URLSearchParams({book,chapter}));
     },[]);
-    const [scene, setScene] = useState(0);
+    const [scene, setScene] = useState(published ? cards.length : 0);
     const visual = useRef<VisualHandle>(null);
     const [spoken, setSpoken] = useState(false);
     const {stop:stopVoice, clearAudio, speak, clip, element, status:voiceStatus} = useDialogueAudio();
     const [departed,setDeparted] = useState(false);
     const [party,setParty]=useState<{player:string;companion:string}|null>(null);
     useEffect(()=>{
-        if(new URLSearchParams(location.search).get("party")!=="1") return;
+        if(published || new URLSearchParams(location.search).get("party")!=="1") return;
         try {
             const data=JSON.parse(sessionStorage.getItem("story.active."+(getApiKeyIdentity() || "guest")) || "null");
             if(typeof data?.player==="string" && typeof data?.companion==="string") setParty(data);
@@ -149,7 +172,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
     const [encounters, setEncounters] = useState<Encounter[]>([]);
     const [episodeScope,setEpisodeScope] = useState("");
 
-    const [saved, setSaved] = useState<Opening[]>([]);
+    const [saved, setSaved] = useState<Opening[]>(published ? [published] : []);
     const session = useRef("");
     const sequence = useRef(0);
     const positions = useRef(new Map<string, string>());
@@ -493,6 +516,13 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
     }
     useEffect(() => {
         const params = new URLSearchParams(location.search);
+        if (published) {
+            setDirectory("/interactive-story?" + new URLSearchParams({book:published.scriptId || ""}));
+            setEpisodeScope(published.episodeId || "");
+            setView("对话");
+            void checkpoint(false);
+            return;
+        }
         const episode = params.get("storyEpisode") || "";
         const series = params.get("storySeries") || "";
         const world = series.startsWith("project:") ? series : "series:"+series;
@@ -560,7 +590,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
                 {episodeScope && <a className="shrink-0 py-3 md:pl-3" href={directory}>作品与剧集</a>}
                 <div className="flex shrink-0 gap-1 border-l border-glass-border pl-2 md:ml-3 md:flex-col">
                 <span className="py-3 text-text-secondary">当前场次</span>
-                {(["酒馆大厅","本场人物","剧情存档","创作管理"] as const).map(label => <button type="button" key={label} aria-pressed={view === label}
+                {(["酒馆大厅","本场人物","剧情存档","创作管理"] as const).filter(label => !published || label !== "创作管理").map(label => <button type="button" key={label} aria-pressed={view === label}
                     className="min-h-11 shrink-0 rounded-lg px-3 hover:bg-surface aria-pressed:bg-surface aria-pressed:font-semibold" disabled={emptyEpisode && label !== "创作管理" && label !== "酒馆大厅"} onClick={() => setView(view === label && !emptyEpisode ? "对话" : label)}>{label}</button>)}
                 </div>
             </nav>
@@ -599,7 +629,7 @@ function PlayerGame({identity,player}: {identity:string; player:string}) {
             <div hidden={view !== "创作管理"} className="mx-auto max-w-3xl space-y-4">
                 <h2 className="text-xl font-semibold">创作管理</h2><p className="text-sm text-text-secondary">在这里设置新开场。已开始的故事保留原有角色和进度。</p>
                 <fieldset disabled={pending || syncing}>
-            <AuthorOpening openings={saved} current={draft} onSave={saveOpening} /></fieldset>
+            {!published && <AuthorOpening openings={saved} current={draft} onSave={saveOpening} />}</fieldset>
             </div>
             <div hidden={view !== "剧情存档"} className="mx-auto max-w-2xl space-y-4">
             <h2 className="text-xl font-semibold">剧情存档与设置</h2>
