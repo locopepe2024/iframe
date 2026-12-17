@@ -11,6 +11,8 @@ from src.apps import agent_api
 
 @pytest.mark.parametrize("status", [401, 503])
 def test_tavern_upstream_error(monkeypatch, status):
+    from src.apps.comic_gen import api
+    monkeypatch.setattr(api, '_script_model_for_request', lambda user, requested: 'uniart/test-chat')
     store = MagicMock()
     store.get_runtime_uniart.return_value = {"api_key": "fixture", "base_url": "https://example.invalid/v1"}
     monkeypatch.setattr(agent_api, "get_user_config_store", lambda: store)
@@ -26,3 +28,4 @@ def test_tavern_upstream_error(monkeypatch, status):
     assert caught.value.status_code == 502
     assert (caught.value.detail == "uniart_auth_failed") == (status == 401)
     assert "private upstream detail" not in caught.value.detail
+    assert client.return_value.__enter__.return_value.chat.completions.create.call_args.kwargs['model'] == 'test-chat'

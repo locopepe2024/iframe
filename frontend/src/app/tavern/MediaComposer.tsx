@@ -29,6 +29,7 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
     const [projects, setProjects] = useState<{id: string; title: string}[]>([]);
     const [picking, setPicking] = useState(false);
     const [models, setModels] = useState<UniArtCatalogModelResponse[]>([]);
+    const [defaults, setDefaults] = useState<Record<string, unknown>>({});
     const [matching, setMatching] = useState(false);
     const [workspace, setWorkspace] = useState<Parameters<typeof workspaceConstraints>[0]>({});
     const [unresolved, setUnresolved] = useState<string[]>([]);
@@ -62,7 +63,8 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
             && (!counts.audio || !!(limits?.reference_audios ?? limits?.reference_audio))
             && supports(counts.audio, limits?.reference_audios ?? limits?.reference_audio);
     });
-    const model = eligible.find(item => item.id === selected) || eligible[0];
+    const preferred = defaults[`${mode}_model`] ?? (video ? defaults.i2v_model : defaults.t2i_model ?? defaults.image_model);
+    const model = eligible.find(item => item.id === selected) ?? eligible.find(item => item.id === preferred) ?? eligible[0];
     const [choices, setChoices] = useState<Record<string, Record<string, string>>>({});
     const [direction, setDirection] = useState<Record<string, string>>({});
     const scope = JSON.stringify([mode, model?.id]);
@@ -118,8 +120,11 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
     useEffect(() => {
         let active = true;
         api.getProjects().then(items => { if (active) setProjects(items); }).catch(() => { if (active) setError("项目读取失败，仍可使用资产库。"); });
-        playgroundApi.getUniArtModels().then(result => {
-            if (active) setModels(result.models);
+        Promise.all([playgroundApi.getUniArtModels(), api.getUserConfig()]).then(([result, config]) => {
+            if (!active) return;
+            const settings = config.preferences?.model_settings;
+            if (settings && typeof settings === "object") setDefaults(settings as Record<string, unknown>);
+            setModels(result.models);
         }).catch(() => { if (active) setError("无法读取工作台模型，请检查配置。"); });
         return () => { active = false; };
     }, []);

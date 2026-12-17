@@ -6,7 +6,7 @@ import { playgroundApi } from "@/lib/api";
 
 vi.mock("@/components/shared/ReferenceMaterialBrowser", () => ({default: ({onClose}: {onClose: () => void}) => <button onClick={onClose}>关闭素材库</button>}));
 vi.mock("@/lib/utils", () => ({getAssetUrl:(path:string) => path}));
-vi.mock("@/lib/api", () => ({api:{getProjects:async () => [{id:"town", title:"青溪镇"}]}, playgroundApi:{
+vi.mock("@/lib/api", () => ({api:{getUserConfig:async () => ({preferences:{model_settings:{t2i_model:"image"}}}),getProjects:async () => [{id:"town", title:"青溪镇"}]}, playgroundApi:{
     getUniArtModels:async () => ({models:[{id:"image",display_name:"图像模型",capabilities:["i2i","t2i"],params:{resolution:{options:["1k","2k"],default:"1k"},aspectRatio:{options:["1:1","16:9"]},ratiosByResolution:{"2k":["16:9"]}}},{id:"model", display_name:"测试",capabilities:["i2v","r2v"],params:{resolution:{options:["720p","1080p"],default:"720p"},ratio:{options:["16:9"]}},duration:{type:"fixed",value:5}},{id:"slider",display_name:"可调时长",capabilities:["t2v"],params:{resolution:{options:["720p","1080p"],default:"720p"},ratio:{options:["16:9","9:16"]},ratiosByResolution:{"720p":["9:16"],"1080p":["16:9"]}},duration:{type:"slider",min:3,max:9,step:2,default:5}}]}),
     generate:vi.fn(async () => ({id:"job"})),
     getGenerationStatus:vi.fn(async () => ({id:"job", mode:"t2i",status:"completed", outputs:[{id:"out",media_type:"image",media_path:"/shop.png"}]})),

@@ -1223,8 +1223,16 @@ def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_con
     if player and player != _tavern_player(ctx):
         raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     from openai import APIError, AuthenticationError, OpenAI
-    model = "gpt-6-astra"
+    from .comic_gen.api import _script_model_for_request
+    from ..models.nsfw_new_one import gateway_config
+
+    selected = _script_model_for_request(ctx, None)
+    if not selected:
+        raise HTTPException(422, "请在设置中选择剧本模型")
     config = get_user_config_store().get_runtime_uniart(ctx)
+    if selected.startswith("greena/"):
+        config = gateway_config(config)
+    model = selected.removeprefix("greena/").removeprefix("uniart/")
     messages = [message.model_dump() for message in body.messages]
     try:
         with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
