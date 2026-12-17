@@ -744,6 +744,22 @@ def _verified_worldbook(resource: dict[str, Any], path: Path) -> dict[str, Any]:
     return snapshot
 
 
+def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH) -> dict[str, str]:
+    versions = [item for item in _read_manifest(path)['resources']
+                if item.get('kind') == 'worldbook' and item.get('episode_key') == episode]
+    active = next((item for item in versions if item['status'] == 'active'), None)
+    if not active:
+        raise ValueError('剧集暂不可用')
+    release = active if not pinned else next((item for item in versions
+        if item['platform_resource_id'] == pinned and item['status'] in ('active', 'retired')
+        and item.get('review')), None)
+    if not release:
+        raise ValueError('存档版本不可用')
+    snapshot = _verified_worldbook(release, path)
+    return {'release': release['platform_resource_id'], 'title': release['title'],
+            **{key: snapshot[key] for key in ('name', 'player', 'greeting')}}
+
+
 def submit_worldbook_candidate(*, creator_profile_id: str, series_id: str, episode_id: str,
                                title: str, snapshot: dict[str, Any], rights_confirmed: bool,
                                path: Path = MANIFEST_PATH, work_title: str = "", episode_number: int = 0) -> dict[str, Any]:

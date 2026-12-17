@@ -50,3 +50,35 @@ def test_incremental_release(tmp_path, monkeypatch):
         approve(candidate)
     assert len(catalog.list_resources(path=path)["resources"]) == 2
     assert all("worldbook_preview" not in item for item in catalog.list_resources(path=path)["resources"])
+
+
+def test_author_and_player_restore_separately(tmp_path, monkeypatch):
+    import sqlite3
+    from src.apps import agent_api
+
+    path = tmp_path / 'manifest.json'
+    database = sqlite3.connect(':memory:')
+    database.row_factory = sqlite3.Row
+    monkeypatch.setattr(agent_api, 'database', lambda: database)
+    original = catalog.published_opening
+    monkeypatch.setattr(catalog, 'published_opening', lambda episode, pinned: original(episode, pinned, path))
+    monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: owner == 'author')
+    def release(text):
+        item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
+            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'facts':['秘密']},
+            rights_confirmed=True, path=path)
+        catalog.promote_resource(item['platform_resource_id'], 'reviewer', item['provenance']['content_sha256'], path)
+        return item['episode_key']
+
+    episode = release('你好')
+    play = agent_api._published_game
+    initial = play('player', episode)
+    assert '秘密' not in str(initial)
+    saved = play('player', episode, (initial['version'], '私密对话', '回答'))
+    release('新版')
+    assert play('player', episode) == saved
+    author = play('author', episode)
+    assert author['greeting'] == '新版' and not author['turns']
+    with pytest.raises(agent_api.HTTPException) as stale:
+        play('author', episode, (saved['version'], '旧档', '回答'))
+    assert stale.value.status_code == 409

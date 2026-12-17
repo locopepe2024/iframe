@@ -1150,6 +1150,46 @@ def tavern_player(ctx: UserContext = Depends(require_user_context)):
     return {'player': _tavern_player(ctx)}
 
 
+def _published_game(owner: str, episode: str, turn=None):
+    from .platform_reference_catalog import published_opening
+    if not re.fullmatch('[a-f0-9]{64}', episode):
+        raise HTTPException(422, '剧集编号无效')
+    slot = 'published:' + episode
+    with database() as db:
+        _checkpoint_db(db)
+        row = db.execute('SELECT version,payload FROM tavern_saves WHERE owner=? AND slot=?',
+                         (owner, slot)).fetchone()
+        state = json.loads(row['payload']) if row else {'turns': []}
+        try:
+            opening = published_opening(episode, state.get('release', ''))
+        except ValueError as exc:
+            raise HTTPException(404, '该剧集或存档版本暂不可用') from exc
+        if row and not turn:
+            return {**opening, 'turns': state['turns'], 'version': row['version']}
+        expected = ''
+        if turn:
+            expected, question, reply = turn
+            if not row or expected != row['version']:
+                raise HTTPException(409, '进度已更新，请重新读取')
+            state['turns'].append({'question': question, 'reply': reply})
+        state['release'] = opening['release']
+        payload = json.dumps(state, ensure_ascii=False)
+        if len(payload.encode()) > 2_000_000:
+            raise HTTPException(413, '存档已满')
+        version = uuid.uuid4().hex
+        cursor = db.execute('INSERT INTO tavern_saves VALUES (?,?,?,?) ON CONFLICT(owner,slot) DO UPDATE '
+                            'SET version=excluded.version,payload=excluded.payload WHERE tavern_saves.version=?',
+                            (owner, slot, version, payload, expected))
+        if not cursor.rowcount:
+            raise HTTPException(409, '进度已更新，请重新读取')
+        return {**opening, 'turns': state['turns'], 'version': version}
+
+
+@router.post('/tavern/saves/{episode}/open')
+def open_published_game(episode: str, ctx: UserContext = Depends(require_user_context)):
+    return _published_game(ctx.owner_profile_id, episode)
+
+
 @router.get('/tavern/saves/{slot}')
 def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context), player: str = ''):
     if player and player != _tavern_player(ctx):
@@ -1190,6 +1230,26 @@ class TavernMessage(BaseModel):
 
 class TavernRequest(BaseModel):
     messages: list[TavernMessage] = Field(min_length=2, max_length=18)
+
+
+class PublishedAction(BaseModel):
+    episode: str
+    version: str
+    question: str = Field(min_length=1, max_length=1600)
+
+
+@router.post('/tavern/chat/published')
+def published_action(body: PublishedAction, ctx: UserContext = Depends(require_user_context)):
+    game = _published_game(ctx.owner_profile_id, body.episode)
+    if game['version'] != body.version:
+        raise HTTPException(409, '进度已更新，请重新读取')
+    messages = [{'role': 'system', 'content': f"你是酒馆角色{game['name']}，玩家身份为{game['player']}。根据已发生对话用角色口吻回答，不代玩家行动或决定。"},
+                {'role': 'assistant', 'content': game['greeting']}]
+    for turn in game['turns'][-7:]:
+        messages.extend([{'role': 'user', 'content': turn['question']}, {'role': 'assistant', 'content': turn['reply']}])
+    messages.append({'role': 'user', 'content': body.question})
+    result = tavern_chat(TavernRequest(messages=messages), ctx)
+    return _published_game(ctx.owner_profile_id, body.episode, (body.version, body.question, result['reply']))
 
 
 @router.post("/tavern/chat")
