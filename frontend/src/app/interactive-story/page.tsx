@@ -1,94 +1,61 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import { api, getApiKeyIdentity } from "@/lib/api";
-import { BookOpen, MapPin, UserRound, Users } from "lucide-react";
 
-type Series = {id:string; title:string};
-type Episode = {id:string; title:string; episode_number?:number; scenes?:{id:string;name:string;description?:string}[]};
+type Episode = { id: string; title: string; number: number; revision: number };
+type Work = { id: string; title: string; episodes: Episode[] };
 
 export default function InteractiveStory() {
-    const [series,setSeries] = useState<Series[]>([]);
-    const [selected,setSelected] = useState("");
-    const [chapter,setChapter] = useState("");
-    const [menu,setMenu] = useState(false);
-    function route(book="",ep="") {
-        const params=new URLSearchParams();
-        if(book) params.set("book",book);
-        if(ep) params.set("chapter",ep);
-        return "/interactive-story"+(params.size?"?"+params:"");
-    }
-    useEffect(()=>{
-        const params=new URLSearchParams(location.search);
-        setSelected(params.get("book") || "");
-        setChapter(params.get("chapter") || "");
-    },[]);
-    const [episodes,setEpisodes] = useState<Episode[]>([]);
-    const [status,setStatus] = useState("读取系列中…");
-    const [opening,setOpening] = useState("before");
-    const [player,setPlayer] = useState("街边见证人");
-    const [companion,setCompanion] = useState("");
-    const tile = "rounded-lg border border-glass-border bg-surface p-4 text-left aria-pressed:border-primary focus-visible:outline-primary";
-    const scenes = [["before","长街初遇"],["after","长街收剑"],["scout","屋檐密谈"]];
-    useEffect(()=>{
-        try {
-            const data=JSON.parse(localStorage.getItem("story.party."+ (getApiKeyIdentity() || "guest")) || "null");
-            if(typeof data?.player==="string") setPlayer(data.player);
-            if(typeof data?.companion==="string") setCompanion(data.companion);
-        } catch {}
-    },[]);
-    function play(){
-        const party={player:player.trim(),companion:companion.trim()};
-        try {
-            localStorage.setItem("story.party."+ (getApiKeyIdentity() || "guest"),JSON.stringify(party));
-            sessionStorage.setItem("story.active."+ (getApiKeyIdentity() || "guest"),JSON.stringify(party));
-        } catch {setStatus("无法保存本次角色设置。");return;}
-        window.location.assign("/tavern?party=1&book=wulin&chapter="+encodeURIComponent(chapter)+"#"+currentOpening);
-    }
+    const [works, setWorks] = useState<Work[]>([]);
+    const [selected, setSelected] = useState("");
+    const [status, setStatus] = useState("正在读取已发布故事…");
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         let active = true;
-        api.listSeries().then((items:Series[]) => {
-            if (!active) return;
-            setSeries(items);
-            setStatus(items.length ? "" : "当前工作区没有系列。");
-        }).catch(() => {if (active) setStatus("无法读取系列，请从已登录的工作区进入。");});
-        return () => {active=false;};
-    }, []);
-    useEffect(() => {
-        if (!selected || selected==="wulin") return;
-        let active=true;
-        setStatus("读取集列表中…");
-        api.getSeriesEpisodes(selected).then((items:Episode[]) => {
-            if (!active) return;
-            setEpisodes(items);
-            setStatus(items.length ? "" : "这个系列尚未添加集。");
-        }).catch(() => {if(active) setStatus("集列表读取失败。");});
-        return () => {active=false;};
-    }, [selected]);
-    const books=[{id:"wulin",title:"武林传"},...series];
-    const chapters:Episode[]=selected==="wulin"?[{id:"street",title:"长街交锋"},{id:"roof",title:"屋檐密谈"}]:episodes;
-    const episode=chapters.find(ep=>ep.id===chapter);
-    const book=books.find(b=>b.id===selected);
-    const currentOpening=chapter==="roof"?"scout":opening;
-    return <main className="flex h-[100dvh] flex-col overflow-hidden md:flex-row">
-        <button className="border-b p-3 text-left md:hidden" aria-expanded={menu} onClick={()=>setMenu(!menu)}>故事目录</button>
-        <aside className={(menu?"block ":"hidden ")+"max-h-[45dvh] overflow-auto border-r border-glass-border bg-surface p-4 md:block md:max-h-full md:w-60 md:shrink-0"}>
-            <a href="/">返回 Garage</a><nav className="mt-6 grid gap-3" aria-label="故事目录"><a href={route()}>全部故事</a>
-            {books.map(b=><div key={b.id}><a href={route(b.id)}>{b.title}</a>{b.id===selected&&chapters.map(ep=><a key={ep.id} className="block py-1 pl-4 text-sm" href={route(b.id,ep.id)}>{ep.title}</a>)}</div>)}</nav>
-        </aside>
-        <div className="min-w-0 flex-1 space-y-5 overflow-y-auto p-5 md:p-8">
-        <nav aria-label="当前位置"><a href={route()}>互动故事</a>{book && <> / <a href={route(book.id)}>{book.title}</a></>}{episode && " / "+episode.title}</nav>
-        <h1 className="text-2xl font-semibold">{episode?.title || book?.title || "我的故事"}</h1>
-        {!selected && <div className="grid gap-3 sm:grid-cols-2">{books.map(s=><a key={s.id} className={tile} href={route(s.id)}><BookOpen size={20}/>{s.title}</a>)}</div>}
+        const identity = getApiKeyIdentity();
+        setSelected(new URLSearchParams(location.search).get("book") || "");
+        setWorks([]);
+        setStatus("正在读取已发布故事…");
+        const reload = () => { setAttempt(value => value + 1); };
+        window.addEventListener("iframe:workspace-identity-changed", reload);
+        api.getPlatformReferenceLibrary("", "worldbook").then(catalog => {
+            if (!active || identity !== getApiKeyIdentity()) return;
+            const groups = new Map<string, Work>();
+            for (const item of catalog.resources) {
+                if (item.kind !== "worldbook" || item.status !== "active" || typeof item.work_key !== "string" || typeof item.episode_key !== "string") continue;
+                const work: Work = groups.get(item.work_key) ?? {
+                    id: item.work_key, title: typeof item.work_title === "string" ? item.work_title : item.title, episodes: [],
+                };
+                const previous = work.episodes.find(episode => episode.id === item.episode_key);
+                if (previous && previous.revision >= item.revision) continue;
+                work.episodes = work.episodes.filter(episode => episode.id !== item.episode_key);
+                work.episodes.push({id:item.episode_key, title:item.title, number:Number(item.episode_number) || 0, revision:item.revision});
+                groups.set(work.id, work);
+            }
+            for (const work of Array.from(groups.values())) work.episodes.sort((left, right) => left.number - right.number || left.title.localeCompare(right.title));
+            setWorks(Array.from(groups.values()));
+            setStatus(groups.size ? "" : "暂无已发布故事。");
+        }).catch(() => { if (active) setStatus("故事目录读取失败，请重试。"); });
+        return () => {
+            active = false;
+            window.removeEventListener("iframe:workspace-identity-changed", reload);
+        };
+    }, [attempt]);
+    const current = works.find(work => work.id === selected);
+    const tile = "rounded-lg border border-glass-border bg-surface p-4";
+    return <main className="mx-auto max-w-5xl space-y-5 p-5 md:p-8">
+        <nav className="flex gap-5"><a href="/">返回工作区</a><a href="/interactive-story">全部故事</a></nav>
+        <h1 className="text-2xl font-semibold">{current?.title || "互动故事"}</h1>
         {status && <p role="status">{status}</p>}
-        {selected && !chapter && <div className="grid gap-3 sm:grid-cols-2">{chapters.map(ep=><a className={tile} key={ep.id} href={route(selected,ep.id)}>{ep.episode_number ? "第 "+ep.episode_number+" 集 · " : ""}{ep.title}</a>)}</div>}
-        {episode && selected!=="wulin" && <div className="grid gap-3 sm:grid-cols-2">{episode.scenes?.map(s=><a key={s.id} className={tile} href={"/tavern?"+new URLSearchParams({storySeries:selected,storyEpisode:chapter,storyScene:s.id})}><MapPin size={18}/>{s.name}</a>)}<a className={tile} href={"/tavern?"+new URLSearchParams({storySeries:selected,storyEpisode:chapter})}>从本集原文创建开场</a></div>}
-        {episode && selected==="wulin" && <>
-        <div className="grid gap-3 sm:grid-cols-3">{scenes.filter(([id])=>chapter==="roof"?id==="scout":id!=="scout").map(([id,title])=><button key={id} className={tile} aria-pressed={currentOpening===id} onClick={()=>setOpening(id)}><MapPin size={18}/>{title}</button>)}</div>
-        <div className="grid gap-3 sm:grid-cols-2">
-        <label className={tile}><UserRound size={20}/>我的角色<input className="mt-2 w-full bg-transparent" maxLength={40} value={player} onChange={e=>setPlayer(e.target.value)}/></label>
-        <label className={tile}><Users size={20}/>虚拟伴侣<input className="mt-2 w-full bg-transparent" maxLength={40} placeholder="独自进入，或填写同行者姓名" value={companion} onChange={e=>setCompanion(e.target.value)}/></label>
-        </div>
-        <p>我：{player} · 同行：{companion.trim() || "无"} · 在场：{currentOpening==="scout"?"玄宸阁探子":"江灼、苏砚"}</p>
-        <button className="rounded-lg bg-primary px-4 py-2" disabled={!player.trim()} onClick={play}>开始试玩</button>
-        </>}</div></main>;
+        {status.includes("失败") && <button className="min-h-11" onClick={() => setAttempt(value => value + 1)}>重新加载</button>}
+        {!status && selected && !current && <p>这部故事暂不可用。</p>}
+        {!selected && <div className="grid gap-3 sm:grid-cols-2">{works.map(work => <a className={tile} key={work.id} href={"/interactive-story?book=" + encodeURIComponent(work.id)}>
+            <h2 className="font-semibold">{work.title}</h2><p>已发布 {work.episodes.length} 集</p>
+        </a>)}</div>}
+        {current && <ol className="space-y-3">{current.episodes.map(episode => <li key={episode.id} className={tile}>
+            <a className="float-right min-h-11 px-3" href={"/tavern?" + new URLSearchParams({book:current.id, published:episode.id})}>开始 / 继续</a>
+            {episode.number > 0 && <span>第 {episode.number} 集 · </span>}{episode.title} <small>第 {episode.revision} 版</small>
+        </li>)}</ol>}
+    </main>;
 }

@@ -235,3 +235,45 @@ def test_h3_v2_i2v_keeps_single_frame_transport(tmp_path, monkeypatch):
     assert captured["kwargs"]["mode"] == "image2video"
     assert "ref_image_urls" not in captured["kwargs"]
     assert captured["kwargs"]["img_url"] == "https://cdn.example/identity.jpg"
+
+
+@pytest.mark.parametrize("mode", ["t2v", "i2v", "r2v"])
+def test_video_resolution_to_provider(tmp_path, monkeypatch, mode):
+    from fastapi import BackgroundTasks, HTTPException
+    from unittest.mock import Mock
+    from src.apps.playground import api
+    from src.models.uniart import UniArtVideoModel
+
+    storage = make_storage(tmp_path)
+    service = PlaygroundService(storage)
+    monkeypatch.setattr(api, "_service_for", lambda identity: service)
+    monkeypatch.setattr(api, "_public_generation", lambda generation, identity: generation)
+    monkeypatch.setattr(service, "_load_provider_config", lambda: {})
+    submit = Mock()
+    monkeypatch.setattr(UniArtVideoModel, "generate", submit)
+    media = [] if mode == "t2v" else ["https://example.test/image.png"]
+    if mode == "r2v":
+        media.extend(["https://example.test/clip.mp4", "https://example.test/voice.wav"])
+    names = {path: f"ref{index}" for index, path in enumerate(media, 1)}
+    prompt = "test " + " ".join(f"@{name}" for name in names.values())
+    payload = dict(mode=mode, model_id="uniart/seedance-2.5-vip", prompt=prompt, input_media=media, media_names=names)
+    for missing in (None, "", "  "):
+        tasks = BackgroundTasks()
+        with pytest.raises(HTTPException) as caught:
+            api.generate(GenerateRequest(**payload, parameters={"resolution": missing}), tasks, None)
+        assert caught.value.status_code == 422
+        assert not tasks.tasks
+    parameters = {"resolution": "1080p", "duration": 5, "aspect_ratio": "16:9"}
+    tasks = BackgroundTasks()
+    generation = api.generate(GenerateRequest(**payload, parameters=parameters), tasks, None)
+    assert len(tasks.tasks) == 1
+    saved = make_storage(tmp_path).get_generation(generation.id)
+    assert saved.parameters == parameters
+    assert saved.input_media == media
+    service._generate_video_mulerouter(saved, str(tmp_path / "result.mp4"))
+    assert submit.call_count == 1
+    for key, value in parameters.items():
+        assert submit.call_args.kwargs[key] == value
+    if mode == "r2v":
+        assert submit.call_args.kwargs["ref_video_urls"] == media[1:2]
+        assert submit.call_args.kwargs["ref_audio_urls"] == media[2:]

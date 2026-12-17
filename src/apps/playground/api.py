@@ -154,6 +154,10 @@ def generate(
 ):
     """Create a generation record and kick off processing in the background."""
     service = _service_for(identity)
+    if request.mode.value.endswith("2v") and request.model_id.lower().startswith("uniart/"):
+        resolution = (request.parameters or {}).get("resolution")
+        if not isinstance(resolution, str) or not resolution.strip():
+            raise HTTPException(status_code=422, detail="请选择视频分辨率后再提交。")
     gen = service.create_generation(request)
     background_tasks.add_task(service.process_generation, gen.id)
     return _public_generation(gen, identity)

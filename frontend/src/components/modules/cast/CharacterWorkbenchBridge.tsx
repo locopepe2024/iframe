@@ -30,7 +30,7 @@ export default function CharacterWorkbenchBridge({ entityId, onClose }: { entity
         batchSize: number,
         references: AssetLibraryReference[] = [],
         imageGenerationMode: "text" | "reference" = "text",
-        reviewFingerprint?: string,
+        reviewFingerprint?: import("@/lib/api").AssetReviewApproval,
     ) => {
         if (!project) return;
         const generationType = type === "reference_sheet" ? "reference_sheet" : type;

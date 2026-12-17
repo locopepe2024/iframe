@@ -710,6 +710,12 @@ def list_review_candidates(*, kind: Optional[str] = None, category: Optional[str
             ]).casefold()
             if needle not in haystack:
                 continue
+        if resource.get("kind") == "worldbook":
+            try:
+                snapshot = _verified_worldbook(resource, path)
+                resource = {**resource, "worldbook_preview": json.dumps(snapshot, ensure_ascii=False, indent=2)}
+            except ValueError as exc:
+                resource = {**resource, "worldbook_error": str(exc)}
         resources.append(resource)
     return {
         "scope": "platform_shared",
@@ -717,6 +723,104 @@ def list_review_candidates(*, kind: Optional[str] = None, category: Optional[str
         "catalog_revision": manifest.get("catalog_revision", "unknown"),
         "resources": resources,
     }
+
+
+def _worldbook_digest(value: Any) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _verified_worldbook(resource: dict[str, Any], path: Path) -> dict[str, Any]:
+    expected = resource["provenance"]["content_sha256"]
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("世界书版本标识无效")
+    target = path.parent / "private-worldbooks" / f"{expected}.json"
+    try:
+        snapshot = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("世界书快照无法读取") from exc
+    if not isinstance(snapshot, dict) or _worldbook_digest([resource["episode_key"], resource["title"], snapshot]) != expected:
+        raise ValueError("世界书内容与送审版本不一致")
+    return snapshot
+
+
+def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH) -> dict[str, Any]:
+    versions = [item for item in _read_manifest(path)['resources']
+                if item.get('kind') == 'worldbook' and item.get('episode_key') == episode]
+    active = next((item for item in versions if item['status'] == 'active'), None)
+    if not active:
+        raise ValueError('剧集暂不可用')
+    release = active if not pinned else next((item for item in versions
+        if item['platform_resource_id'] == pinned and item['status'] in ('active', 'retired')
+        and item.get('review')), None)
+    if not release:
+        raise ValueError('存档版本不可用')
+    snapshot = _verified_worldbook(release, path)
+    public = {key: snapshot[key] for key in ('name', 'player', 'greeting')}
+    npcs = []
+    for npc in snapshot.get('npcs') or []:
+        if not isinstance(npc, dict) or not npc.get('name'):
+            continue
+        present = npc.get('present') is True
+        person = {key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona', 'voiceId')}
+        person.update(present=present, knowledge='', location=npc.get('location', '') if present else '',
+                      goal=npc.get('goal', '') if present and npc.get('publicGoal') is True else '')
+        npcs.append(person)
+    facts = [dict(quote=fact['text'], text=fact['text']) for fact in snapshot.get('facts', [])
+             if isinstance(fact, dict) and fact.get('public') is True
+             and isinstance(fact.get('text'), str) and fact['text'].strip()]
+    return {**public, 'id': release['platform_resource_id'], 'scriptId': release['work_key'],
+            'episodeId': episode, 'source': release['title'], 'excerpt': public['greeting'],
+            'leadPersona': snapshot.get('leadPersona', ''), 'leadVoice': snapshot.get('leadVoice', ''),
+            'cast': public['name'], 'npcs': npcs, 'facts': facts}
+
+
+def submit_worldbook_candidate(*, creator_profile_id: str, series_id: str, episode_id: str,
+                               title: str, snapshot: dict[str, Any], rights_confirmed: bool,
+                               path: Path = MANIFEST_PATH, work_title: str = "", episode_number: int = 0) -> dict[str, Any]:
+    if not creator_profile_id or not publisher_is_authorized(creator_profile_id):
+        raise PermissionError("没有素材发布权限")
+    if not rights_confirmed or not series_id or not episode_id or not 0 < len(title.strip()) <= 200:
+        raise ValueError("请确认剧集、标题和发布授权")
+    if not snapshot or snapshot.get("episodeId") != episode_id:
+        raise ValueError("剧集版本不匹配")
+
+    work = _worldbook_digest([creator_profile_id, series_id])
+    episode = _worldbook_digest([work, episode_id])
+    if work_title.strip():
+        snapshot = {**snapshot, "publication": {"work_title": work_title.strip()[:200], "episode_number": episode_number}}
+    content = _worldbook_digest([episode, title.strip(), snapshot])
+    with _MUTATION_LOCK, _file_lock(path):
+        manifest = _read_manifest(path)
+        versions = [item for item in manifest["resources"] if item.get("kind") == "worldbook"
+                    and item.get("episode_key") == episode]
+        for item in versions:
+            if item["status"] != "retired" and item["provenance"]["content_sha256"] == content:
+                return item
+        revision = max((item["revision"] for item in versions), default=0) + 1
+        resource = {
+            "platform_resource_id": f"worldbook-{episode}-{revision}", "revision": revision,
+            "kind": "worldbook", "work_key": work, "episode_key": episode,
+            "title": title.strip(), "status": "candidate", "category_path": "story/worldbook",
+            "tags": [], "description": "", "provenance": {
+                "license": "creator-confirmed", "content_sha256": content, "rights_confirmed": True,
+            },
+        }
+        if work_title.strip():
+            resource.update(snapshot["publication"])
+        _validate_resource(resource)
+        directory = path.parent / "private-worldbooks"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = directory / f"{content}.json"
+        pending = target.with_suffix(".tmp")
+        pending.write_text(json.dumps(snapshot, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        pending.chmod(0o600)
+        os.replace(pending, target)
+        manifest["resources"].append(resource)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+        return resource
 
 
 def promote_resource(
@@ -735,6 +839,17 @@ def promote_resource(
         actual_hash = resource.get("provenance", {}).get("content_sha256")
         if expected_hash and expected_hash != actual_hash:
             raise ValueError("content hash does not match reviewed candidate")
+        if resource["kind"] == "worldbook":
+            if not expected_hash:
+                raise ValueError("缺少审核版本")
+            _verified_worldbook(resource, path)
+            for previous in manifest["resources"]:
+                if previous.get("kind") != "worldbook" or previous["episode_key"] != resource["episode_key"]:
+                    continue
+                if previous["status"] == "active" and previous["revision"] >= resource["revision"]:
+                    raise ValueError("该集已有更新版本")
+                if previous["revision"] < resource["revision"]:
+                    previous["status"] = "retired"
         resource["status"] = "active"
         resource["review"] = {
             "reviewer": reviewer_identity,

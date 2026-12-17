@@ -832,7 +832,7 @@ export default function CastWorkbenchModal({ isOpen, kind, entityId, onClose }: 
                 frozen.references || [],
                 frozen.image_generation_mode,
                 true,
-                approved.review.fingerprint,
+                approved.review.resolution ? approved.review : approved.review.fingerprint,
             );
 
             const taskId = (resp as any)?._task_id;

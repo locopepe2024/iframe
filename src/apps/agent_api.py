@@ -13,6 +13,7 @@ import unicodedata
 from contextlib import contextmanager
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit, unquote
+from typing import Annotated
 from typing import Literal
 import mimetypes
 import base64
@@ -1052,7 +1053,72 @@ def _agent_chat_models(items):
     return result
 
 
+class TavernStoryObject(BaseModel):
+    kind: Literal['letter', 'photo', 'message']
+    title: str = Field(min_length=1, max_length=32)
+    body: str = Field(min_length=1, max_length=96)
+
+
+class TavernTarget(BaseModel):
+    kind: Literal['person', 'item', 'place']
+    name: str = Field(min_length=1, max_length=24)
+    detail: str = Field(max_length=32)
+    action: str = Field(min_length=1, max_length=32)
+
+
+class TavernExploration(BaseModel):
+    location: str = Field(min_length=1, max_length=24)
+    targets: list[TavernTarget] = Field(max_length=3)
+    finding: str | None = Field(default=None, max_length=64)
+    openQuestion: str | None = Field(default=None, max_length=64)
+
+
+class TavernRelationshipEvent(BaseModel):
+    kind: Literal['test', 'promise_kept', 'promise_broken', 'respect', 'pressure', 'joy', 'apology']
+    reason: str = Field(min_length=1, max_length=64)
+
+
+class TavernMotivation(BaseModel):
+    need: str | None = Field(default=None, max_length=64)
+    concern: str | None = Field(default=None, max_length=64)
+    goal: str | None = Field(default=None, max_length=64)
+
+
+class TavernPromise(BaseModel):
+    action: Literal['open', 'done', 'cancel']
+    text: str = Field(min_length=1, max_length=160)
+
+
+class TavernNpcChange(BaseModel):
+    relationship: TavernRelationshipEvent | None = None
+    promise: TavernPromise | None = None
+
+
+class TavernSpeech(TavernNpcChange):
+    speaker: str = Field(min_length=1, max_length=24)
+    speakerId: str | None = Field(default=None, max_length=512)
+    text: str = Field(min_length=1, max_length=64000)
+
+
+class TavernEncounter(TavernNpcChange):
+    scriptId: str = Field(max_length=512)
+    openingId: str = Field(max_length=128)
+    speakerId: str = Field(max_length=512)
+    question: str = Field(max_length=1600)
+    answer: str = Field(max_length=2000)
+
+
 class TavernSavedTurn(BaseModel):
+    speeches: list[TavernSpeech] | None = Field(default=None, min_length=1, max_length=4)
+    mediaIds: list[Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]] = Field(default_factory=list, max_length=64)
+    feeling: Literal['担忧', '愤慨', '好奇', '关切', '遗憾', '期待', '失望', '欣慰', '委屈', '犹豫'] | None = None
+    motivation: TavernMotivation | None = None
+    emotion: Literal['平静', '高兴', '悲伤', '愤怒', '害怕', '厌恶', '惊讶'] | None = None
+    relationship: TavernRelationshipEvent | None = None
+    exploration: TavernExploration | None = None
+    storyObject: TavernStoryObject | None = None
+    choices: list[Annotated[str, Field(min_length=1, max_length=32)]] | None = Field(default=None, min_length=2, max_length=3)
+    picked: bool = False
     question: str = Field(max_length=1600)
     reply: str = Field(max_length=64000)
     narration: str | None = Field(default=None, max_length=64000)
@@ -1061,6 +1127,7 @@ class TavernSavedTurn(BaseModel):
 
 
 class TavernCheckpoint(BaseModel):
+    encounters: list[TavernEncounter] | None = Field(default=None, max_length=1000)
     turns: list[TavernSavedTurn] = Field(min_length=1, max_length=1000)
     timeline: list[str] = Field(max_length=1000)
     place: Literal['原场景', '船上', '江宁城']
@@ -1074,8 +1141,45 @@ def _checkpoint_db(db):
                'version TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,slot))')
 
 
+def _tavern_player(ctx: UserContext) -> str:
+    return hashlib.sha256(f'tavern-player:{ctx.owner_profile_id}'.encode()).hexdigest()
+
+
+@router.get('/tavern/player')
+def tavern_player(ctx: UserContext = Depends(require_user_context)):
+    return {'player': _tavern_player(ctx)}
+
+
+@router.post('/tavern/saves/{episode}/open')
+def open_published_game(episode: str, ctx: UserContext = Depends(require_user_context), player: str = ''):
+    from .platform_reference_catalog import published_opening
+    if player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
+    if not re.fullmatch('[a-f0-9]{64}', episode):
+        raise HTTPException(422, '剧集编号无效')
+    slot = 'published:' + episode
+    with database() as db:
+        _checkpoint_db(db)
+        row = db.execute('SELECT payload FROM tavern_saves WHERE owner=? AND slot=?',
+                         (ctx.owner_profile_id, slot)).fetchone()
+        try:
+            opening = published_opening(episode, json.loads(row['payload'])['release'] if row else '')
+        except ValueError as exc:
+            raise HTTPException(404, '该剧集或存档版本暂不可用') from exc
+        if not row:
+            db.execute('INSERT INTO tavern_saves VALUES (?,?,?,?) ON CONFLICT(owner,slot) DO NOTHING',
+                       (ctx.owner_profile_id, slot, uuid.uuid4().hex, json.dumps({'release': opening['id']})))
+            pinned = db.execute('SELECT payload FROM tavern_saves WHERE owner=? AND slot=?',
+                                (ctx.owner_profile_id, slot)).fetchone()
+            if json.loads(pinned['payload'])['release'] != opening['id']:
+                raise HTTPException(409, '版本已更新，请重新进入酒馆')
+        return opening
+
+
 @router.get('/tavern/saves/{slot}')
-def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context)):
+def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context), player: str = ''):
+    if player and player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     with database() as db:
         _checkpoint_db(db)
         row = db.execute('SELECT version,payload FROM tavern_saves WHERE owner=? AND slot=?',
@@ -1086,7 +1190,9 @@ def read_tavern_save(slot: str, ctx: UserContext = Depends(require_user_context)
 
 
 @router.put('/tavern/saves/{slot}')
-def write_tavern_save(slot: str, body: TavernCheckpoint, version: str = '', ctx: UserContext = Depends(require_user_context)):
+def write_tavern_save(slot: str, body: TavernCheckpoint, version: str = '', ctx: UserContext = Depends(require_user_context), player: str = ''):
+    if player and player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     if not re.fullmatch('[a-f0-9]{64}', slot):
         raise HTTPException(422, '无效的存档位置')
     payload = body.model_dump_json(exclude_none=True)
@@ -1113,14 +1219,24 @@ class TavernRequest(BaseModel):
 
 
 @router.post("/tavern/chat")
-def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context)):
+def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_context), player: str = ''):
+    if player and player != _tavern_player(ctx):
+        raise HTTPException(409, '玩家已切换，请重新进入酒馆')
     from openai import APIError, AuthenticationError, OpenAI
-    model = "gpt-6-astra"
+    from .comic_gen.api import _script_model_for_request
+    from ..models.nsfw_new_one import gateway_config
+
+    selected = _script_model_for_request(ctx, None)
+    if not selected:
+        raise HTTPException(422, "请在设置中选择剧本模型")
     config = get_user_config_store().get_runtime_uniart(ctx)
+    if selected.startswith("greena/"):
+        config = gateway_config(config)
+    model = selected.removeprefix("greena/").removeprefix("uniart/")
     messages = [message.model_dump() for message in body.messages]
     try:
         with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
-            response = client.chat.completions.create(model=model, messages=messages, max_tokens=256)
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=512)
     except AuthenticationError:
         raise HTTPException(502, "uniart_auth_failed") from None
     except APIError:

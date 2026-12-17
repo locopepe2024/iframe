@@ -105,6 +105,7 @@ from ..platform_reference_catalog import (
     list_review_candidates as list_platform_reference_review_candidates,
     list_publisher_grants,
     publisher_is_authorized,
+    submit_worldbook_candidate,
     promote_resource as promote_platform_reference_resource,
     reviewer_is_authorized,
     set_publisher_grant,
@@ -350,10 +351,43 @@ def submit_uploaded_platform_visual_candidate(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class WorldbookCandidateRequest(BaseModel):
+    kind: Literal["worldbook"]
+    work_title: str = Field(default="", max_length=200)
+    episode_id: str = Field(min_length=1, max_length=128)
+    title: str = Field(min_length=1, max_length=200)
+    rights_confirmed: bool
+    snapshot: dict[str, Any]
+
+
 @app.post("/platform-reference-library/candidates")
-def submit_platform_candidate(request: PlatformCandidateRequest, user: UserContext = Depends(require_user_context)):
+def submit_platform_candidate(request: PlatformCandidateRequest | WorldbookCandidateRequest, user: UserContext = Depends(require_user_context)):
     if not publisher_is_authorized(user.owner_profile_id):
         raise HTTPException(status_code=403, detail="平台候选提交权限不足")
+    if isinstance(request, WorldbookCandidateRequest):
+        script = pipeline.get_script(request.episode_id, user.owner_profile_id)
+        if script is None:
+            raise HTTPException(404, "剧集不存在")
+        series = f"series:{script.series_id}" if script.series_id else f"project:{request.episode_id}"
+        snapshot = request.snapshot
+        if snapshot.get("scriptId") != series or not all(
+            isinstance(snapshot.get(key), str) and snapshot[key].strip()
+            for key in ("name", "greeting", "source", "player")
+        ) or not isinstance(snapshot.get("facts"), list) or not snapshot["facts"]:
+            raise HTTPException(422, "请核对所属作品、人物、开场和世界书条目")
+        if len(json.dumps(snapshot)) > 1000000:
+            raise HTTPException(422, "世界书超过提交大小限制")
+        try:
+            return private_no_store_signed_response(submit_worldbook_candidate(
+                creator_profile_id=user.owner_profile_id, series_id=series, episode_id=request.episode_id,
+                title=request.title, snapshot=snapshot, rights_confirmed=request.rights_confirmed,
+                work_title=request.work_title.strip() or request.title,
+                episode_number=getattr(script, "episode_number", None) or 1,
+            ))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     storage = playground_storage_for(user)
     generation = storage.get_generation(request.source_generation_id)
     if generation is None or generation.status != "completed" or generation.owner_profile_id != user.owner_profile_id:
@@ -1012,6 +1046,7 @@ class GenerateAssetRequest(BaseModel):
     model_name: Optional[str] = None
     aspect_ratio: Optional[str] = None
     expected_review_fingerprint: Optional[str] = None
+    resolution: Optional[Literal["1K", "2K"]] = None
 
 class ToggleLockRequest(BaseModel):
     asset_id: str
@@ -2173,7 +2208,7 @@ def preview_project_asset_image(script_id: str, request: GenerateAssetRequest):
         return pipeline.preview_asset_image_submission(
             script_id, request.asset_id, request.asset_type, prompt=request.prompt,
             negative_prompt=request.negative_prompt or "", model_name=request.model_name,
-            aspect_ratio=request.aspect_ratio, generation_type=request.generation_type,
+            aspect_ratio=request.aspect_ratio, resolution=request.resolution, generation_type=request.generation_type,
             image_generation_mode=request.image_generation_mode, batch_size=request.batch_size,
             reference=request.reference, references=request.references,
             scene_tool=request.scene_tool,
@@ -5481,6 +5516,7 @@ def generate_single_asset(script_id: str, request: GenerateAssetRequest, backgro
             request.expected_review_fingerprint,
             request.scene_tool,
             request.edit_mode,
+            resolution=request.resolution,
         )
         
         # Add background processing

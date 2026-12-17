@@ -167,7 +167,7 @@ function getFamilyPriority(family: string, mode: PlaygroundMode): number {
 // Duration normalizer
 // ---------------------------------------------------------------------------
 
-function normalizeDuration(
+export function normalizeDuration(
   raw: CatalogDuration | null | undefined,
 ): PlaygroundModelOption['duration'] {
   if (!raw) return null;
@@ -204,7 +204,7 @@ function normalizeDuration(
 // Params normalizer
 // ---------------------------------------------------------------------------
 
-function normalizeParams(
+export function normalizeParams(
   raw: Record<string, unknown> | undefined,
 ): PlaygroundModelOption['params'] {
   if (!raw) return {};
@@ -224,7 +224,7 @@ function normalizeParams(
   }
 
   // ratio — catalog uses both "ratio" and "aspectRatio"
-  const ratio = raw.ratio ?? raw.aspectRatio;
+  const ratio = raw.ratio ?? raw.aspectRatio ?? raw.aspect_ratio;
   if (ratio && typeof ratio === 'object' && 'options' in (ratio as object)) {
     const r = ratio as { options?: string[]; default?: string };
     if (r.options) {

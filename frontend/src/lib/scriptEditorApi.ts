@@ -258,6 +258,7 @@ export const scriptEditorApi = {
   },
 
   startScriptRewrite: async (data: {
+    model?: ScriptWritingModel;
     project_id?: string;
     script_document_id?: string;
     title: string;

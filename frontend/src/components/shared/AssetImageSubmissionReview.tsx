@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type AssetImageReviewProjection, type AssetImageReviewRequest, type AssetReferenceIndexEntry } from "@/lib/api";
 import { extractErrorDetail } from "@/lib/utils";
 import { AssetIndexPreview } from "@/components/shared/AssetIndexPreview";
@@ -18,7 +18,9 @@ type Props = {
     onConfirm: (review: AssetImageReviewProjection) => void;
 };
 
-export default function AssetImageSubmissionReview({ projectId, scope = "project", request, referenceIndex, editor, validationError = "", sourceLabel, onBack, onConfirm }: Props) {
+export default function AssetImageSubmissionReview({ projectId, scope = "project", request: original, referenceIndex, editor, validationError = "", sourceLabel, onBack, onConfirm }: Props) {
+    const [options, setOptions] = useState<Pick<AssetImageReviewRequest, "aspect_ratio" | "resolution">>({});
+    const request = useMemo(() => ({ ...original, ...options }), [original, options]);
     const [review, setReview] = useState<AssetImageReviewProjection | null>(null);
     const [reviewedProject, setReviewedProject] = useState("");
     const [reviewedRequest, setReviewedRequest] = useState<AssetImageReviewRequest | null>(null);
@@ -34,7 +36,7 @@ export default function AssetImageSubmissionReview({ projectId, scope = "project
 
     useEffect(() => {
         let active = true;
-        setReview(null);
+        setReviewedRequest(null);
         setError("");
         if (validationError) return;
         if (!request.prompt.trim()) { setError("请填写出图提示词。"); return; }
@@ -70,6 +72,16 @@ export default function AssetImageSubmissionReview({ projectId, scope = "project
                 {sourceLabel && <p className="mt-2 text-sm text-primary">提示词来源：{sourceLabel}</p>}
                 <p className="mt-1 text-xs text-text-secondary">请核对实际提交内容；修改后会重新获取预览。</p>
                 {editor}
+                {scope === "project" && review?.resolution && <div className="mt-3 flex flex-wrap gap-4 text-sm">
+                    <label>分辨率<select className="ml-2 rounded border border-glass-border bg-surface p-2" value={options.resolution ?? review.resolution}
+                        onChange={event => setOptions({ ...options, resolution: event.target.value === "2K" ? "2K" : "1K" })}>
+                        <option>1K</option><option>2K</option>
+                    </select></label>
+                    <label>画幅比例<select className="ml-2 rounded border border-glass-border bg-surface p-2" value={options.aspect_ratio ?? review.aspect_ratio}
+                        onChange={event => setOptions({ ...options, aspect_ratio: event.target.value })}>
+                        {["9:16", "3:4", "1:1", "4:3", "16:9"].map(ratio => <option key={ratio}>{ratio}</option>)}
+                    </select></label>
+                </div>}
                 {validationError || error ? <p role="alert" className="mt-4 text-sm text-red-400">{validationError || error}</p> : !currentReview ?
                     <p role="status" className="mt-4 text-sm text-text-secondary">正在读取实际模型与画幅…</p> : <>
                     {textDiffers && <p role="status" className="mt-4 text-sm text-amber-400">

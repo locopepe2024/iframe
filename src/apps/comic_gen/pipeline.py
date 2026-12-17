@@ -1711,7 +1711,7 @@ class ComicGenPipeline(StudioOwnerMixin):
     def preview_asset_image_submission(
         self, scope_id: str, asset_id: str, asset_type: str, *,
         prompt: str, negative_prompt: str = "", model_name: Optional[str] = None,
-        aspect_ratio: Optional[str] = None, generation_type: str = "all",
+        aspect_ratio: Optional[str] = None, generation_type: str = "all", resolution: Optional[str] = None,
         image_generation_mode: str = "text", batch_size: int = 1,
         reference: Any = None, references: Any = None, is_series: bool = False,
         scene_tool: Any = None, edit_mode: Optional[str] = None,
@@ -1775,6 +1775,12 @@ class ComicGenPipeline(StudioOwnerMixin):
             getattr(owner.model_settings, f"{asset_type}_aspect_ratio")
             if is_series else aspect_ratio or getattr(owner.model_settings, f"{asset_type}_aspect_ratio")
         )
+        from .assets import ASPECT_RATIO_TO_SIZE
+        seedream = not is_series and effective_model == "nsfw/seedream_5.0Pro_nsfw"
+        if resolution and (not seedream or resolution not in ("1K", "2K")):
+            raise ValueError("Unsupported image resolution for this model")
+        if seedream and effective_aspect not in ASPECT_RATIO_TO_SIZE:
+            raise ValueError("Unsupported image aspect ratio")
         snapshot = self._asset_submission_snapshot(
             asset, asset_type, prompt=(prompt if generation_type.startswith("design:") else self._reference_semantic_prompt(owner, prompt, ([normalized_reference] if normalized_reference else []) + normalized_references)), negative_prompt=negative_prompt,
             model_id=effective_model, aspect_ratio=effective_aspect,
@@ -1783,13 +1789,15 @@ class ComicGenPipeline(StudioOwnerMixin):
             scene_tool=normalized_scene_tool,
             edit_mode=edit_mode,
         )
+        if seedream:
+            snapshot["resolution"] = resolution or "1K"
         return {**{key: value for key, value in snapshot.items() if key != "submitted_at"},
                 "fingerprint": self._asset_review_fingerprint(
                     snapshot, scope_id=scope_id, asset_id=asset_id,
                     asset_type=asset_type, is_series=is_series,
                 )}
 
-    def generate_asset(self, script_id: str, asset_id: str, asset_type: str, style_preset: str = None, reference_image_url: str = None, style_prompt: str = None, generation_type: str = "all", prompt: str = None, apply_style: bool = True, negative_prompt: str = None, batch_size: int = 1, model_name: str = None, aspect_ratio: str = None, use_reference_image: bool = True, reference: Any = None, references: Any = None, image_generation_mode: str = "text", _generation_task_id: Optional[str] = None, preserve_prompt: bool = False, scene_tool: Any = None) -> Script:
+    def generate_asset(self, script_id: str, asset_id: str, asset_type: str, style_preset: str = None, reference_image_url: str = None, style_prompt: str = None, generation_type: str = "all", prompt: str = None, apply_style: bool = True, negative_prompt: str = None, batch_size: int = 1, model_name: str = None, aspect_ratio: str = None, use_reference_image: bool = True, reference: Any = None, references: Any = None, image_generation_mode: str = "text", _generation_task_id: Optional[str] = None, preserve_prompt: bool = False, scene_tool: Any = None, resolution: Optional[str] = None) -> Script:
         """Step 2: Generate a specific asset (character/scene/prop).
         If style_preset is None, uses the project's global style."""
         script = self.scripts.get(script_id)
@@ -1867,6 +1875,8 @@ class ComicGenPipeline(StudioOwnerMixin):
             default_size = "1024*1024"
 
         effective_size = ASPECT_RATIO_TO_SIZE.get(effective_aspect, default_size)
+        if resolution == "2K":
+            effective_size = "*".join(str(int(side) * 2) for side in effective_size.split("*"))
         
         # Asset workbench prompts own composition and subject identity. Global
         # scene style and Director context are retained in lineage below, but
@@ -2015,7 +2025,8 @@ class ComicGenPipeline(StudioOwnerMixin):
                                       reference: Any = None, references: Any = None,
                                       image_generation_mode: str = "text", preserve_prompt: bool = False,
                                        expected_review_fingerprint: Optional[str] = None,
-                                      scene_tool: Any = None, edit_mode: Optional[str] = None) -> Tuple[Script, str]:
+                                      scene_tool: Any = None, edit_mode: Optional[str] = None,
+                                      resolution: Optional[str] = None) -> Tuple[Script, str]:
         """Creates an async asset generation task and returns (script, task_id) immediately."""
         script = self.scripts.get(script_id)
         if not script:
@@ -2098,7 +2109,7 @@ class ComicGenPipeline(StudioOwnerMixin):
                 review = self.preview_asset_image_submission(
                     script_id, asset_id, asset_type, prompt=prompt,
                     negative_prompt=negative_prompt or "", model_name=model_name,
-                    aspect_ratio=aspect_ratio, generation_type=generation_type,
+                    aspect_ratio=aspect_ratio, generation_type=generation_type, resolution=resolution,
                     image_generation_mode=image_generation_mode, batch_size=batch_size,
                     reference=normalized_reference, references=normalized_references,
                     scene_tool=normalized_scene_tool,
@@ -2138,7 +2149,8 @@ class ComicGenPipeline(StudioOwnerMixin):
                     "negative_prompt": negative_prompt,
                     "batch_size": batch_size,
                     "model_name": effective_reference_model,
-                    "aspect_ratio": aspect_ratio,
+                    "aspect_ratio": submission_snapshot["aspect_ratio"] if submission_snapshot else aspect_ratio,
+                    "resolution": resolution,
                     "use_reference_image": bool(reference_image_url),
                 }
             }
@@ -2189,7 +2201,7 @@ class ComicGenPipeline(StudioOwnerMixin):
                     params.get("reference"),
                     params.get("references"),
                     params.get("image_generation_mode", "text"),
-                    _generation_task_id=task_id,
+                    _generation_task_id=task_id, resolution=params.get("resolution"),
                     preserve_prompt=params.get("preserve_prompt", False),
                     scene_tool=params.get("scene_tool"),
                 )
