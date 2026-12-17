@@ -757,8 +757,15 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
         raise ValueError('存档版本不可用')
     snapshot = _verified_worldbook(release, path)
     public = {key: snapshot[key] for key in ('name', 'player', 'greeting')}
-    npcs = [{key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona', 'voiceId')}
-            for npc in snapshot.get('npcs', []) if isinstance(npc, dict) and npc.get('name')]
+    npcs = []
+    for npc in snapshot.get('npcs') or []:
+        if not isinstance(npc, dict) or not npc.get('name'):
+            continue
+        present = npc.get('present') is True
+        person = {key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona', 'voiceId')}
+        person.update(present=present, knowledge='', location=npc.get('location', '') if present else '',
+                      goal=npc.get('goal', '') if present and npc.get('publicGoal') is True else '')
+        npcs.append(person)
     facts = [dict(quote=fact['text'], text=fact['text']) for fact in snapshot.get('facts', [])
              if isinstance(fact, dict) and fact.get('public') is True
              and isinstance(fact.get('text'), str) and fact['text'].strip()]

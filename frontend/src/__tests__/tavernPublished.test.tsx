@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { publishedVoice } from "@/app/tavern/scriptLibrary";
 import InteractiveStory from "@/app/interactive-story/page";
 
 vi.mock("@/lib/api", () => ({getApiKeyIdentity: () => "player", api: {
@@ -25,4 +26,10 @@ it("groups released episodes and excludes unpublished revisions", async () => {
     expect(screen.getAllByRole("link", {name:"开始 / 继续"}).map(link => link.getAttribute("href"))).toEqual([
         "/tavern?book=fog&published=one", "/tavern?book=fog&published=two",
     ]);
+});
+
+it("keeps same-name published voices separate and leaves an unbound lead silent", () => {
+    expect(publishedVoice("江灼", "first")?.voice_id).toBe("first");
+    expect(publishedVoice("江灼", "second")?.voice_id).toBe("second");
+    expect(publishedVoice("江灼", "")).toBeNull();
 });

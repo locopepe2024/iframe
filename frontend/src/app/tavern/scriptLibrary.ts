@@ -2,7 +2,7 @@ import { characterState, readEvent, type RelationshipEvent } from "./relationshi
 
 export type ScriptIdentity = {id: string; name: string; aliases: string; persona: string};
 export type ScriptNpc = ScriptIdentity & {
-    knowledge: string; present: boolean; location?: string; goal?: string;
+    knowledge: string; present: boolean; location?: string; goal?: string; publicGoal?: boolean;
 };
 
 type ScriptScene = {scriptId?: string; npcs?: ScriptNpc[]};
@@ -64,4 +64,9 @@ export function npcStanding(scene: EncounterScene, previous: Encounter[], turns:
         const {trust,affection,guard} = characterState(own,person.name,true);
         return {name:person.name,trust,affection,guard,promises:Array.from(pending)};
     });
+}
+
+export function publishedVoice(name: string, voiceId?: string) {
+    const voice = voiceId?.trim();
+    return voice ? {name, voice_id:voice} : null;
 }

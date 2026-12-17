@@ -18,6 +18,7 @@ import before from "./1-江灼·交手前.json";
 import after from "./2-江灼·交手后.json";
 import scout from "./3-玄宸阁探子·屋檐密谈.json";
 import { AuthorOpening, type Opening } from "./AuthorOpening";
+import { publishedVoice } from "./scriptLibrary";
 import { API_URL, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
 import characters from "./publicCharacters.json";
 import { parsePerformance, useDialogueAudio } from "./performance";
@@ -219,7 +220,7 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
     const matches = Object.entries(characters).filter(([, character]) => character.name === card.name.trim());
     const asset = draft ? (matches.length === 1 ? matches[0][0] : undefined) : [before, after][scene]?.data.extensions.public_character;
     const registered = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
-    const voice = draft?.leadAsset ? (draft.leadVoice ? {name:card.name,voice_id:draft.leadVoice} : null) : registered?.voice_id && registered.name === card.name.trim() ? registered : null;
+    const voice = published ? publishedVoice(card.name, published.leadVoice) : draft?.leadAsset ? (draft.leadVoice ? {name:card.name,voice_id:draft.leadVoice} : null) : registered?.voice_id && registered.name === card.name.trim() ? registered : null;
     function playLine(text: string, emotion = "平静") {
         if (voice && !pending) void speak(stopVoice(), text, voice.voice_id, emotion, () => {});
     }

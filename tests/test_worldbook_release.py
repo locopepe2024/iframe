@@ -65,7 +65,13 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: owner == 'author')
     def release(text):
         item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
-            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'facts':[
+            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'leadVoice':'voice-old' if text == '你好' else 'voice-new',
+            'npcs':[
+                {'id':'keeper', 'name':'掌柜', 'present':text == '你好', 'location':'粮铺',
+                 'goal':'核对账目', 'publicGoal':True, 'knowledge':'秘密账簿'},
+                {'id':'visitor', 'name':'旅客', 'present':False, 'location':'秘密地点'},
+                {'id':'helper', 'name':'伙计', 'present':True, 'goal':'秘密行动'},
+            ], 'facts':[
                 {'quote':'秘密原文', 'text':'港口有雾', 'public':True},
                 {'quote':'船舱', 'text':'秘密地点'},
                 {'quote':'钥匙', 'text':'秘密线索', 'public':False},
@@ -85,14 +91,21 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
     initial = open_for(player)
     assert '秘密' not in str(initial)
     assert initial['facts'] == [{'quote':'港口有雾', 'text':'港口有雾'}]
+    keeper, visitor, helper = initial['npcs']
+    assert keeper['present'] and keeper['location'] == '粮铺' and keeper['goal'] == '核对账目'
+    assert not visitor['present'] and not helper['goal']
+    assert initial['leadVoice'] == 'voice-old' and 'leadAsset' not in initial
     slot = 'a' * 64
     state = agent_api.TavernCheckpoint(turns=[{'question':'私密对话', 'reply':'回答', 'emotion':'高兴',
-        'choices':['去码头','留在原地'], 'motivation':{'goal':'等船'}, 'mediaIds':['image_1']}],
+        'choices':['去码头','留在原地'], 'picked':True,
+        'exploration':{'location':'粮铺','targets':[{'kind':'person','name':'掌柜','detail':'柜台前','action':'询问掌柜'}]}, 'motivation':{'goal':'等船'}, 'mediaIds':['image_1']}],
         place='原场景', ended=False, timeline=['到达码头'], positions={'钥匙':'甲'})
     saved = agent_api.write_tavern_save(slot, state, ctx=player)
     release('新版')
     assert open_for(player) == initial
-    assert open_for(author)['greeting'] == '新版'
+    latest = open_for(author)
+    assert latest['greeting'] == '新版' and not latest['npcs'][0]['present']
+    assert latest['leadVoice'] == 'voice-new'
     assert agent_api.read_tavern_save(slot, player) == {**saved, 'state':state.model_dump(exclude_none=True)}
     with pytest.raises(agent_api.HTTPException) as missing:
         agent_api.read_tavern_save(slot, author)

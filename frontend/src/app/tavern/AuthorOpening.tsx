@@ -289,6 +289,12 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
                 <button type="button" className="min-h-11" onClick={() => setDraft({...draft,npcs:[...roster,newNpc("")]})}>添加 NPC</button>
                 {invalid && <p role="alert">请填写姓名，姓名和别称不能重复或与主角重名。已有角色请从人物库引用。</p>}
             </fieldset>
+            {draft.npcs?.map((npc,index) => npc.present && npc.goal?.trim() ? <label key={npc.id} className="flex min-h-11 items-center gap-2">
+                <input type="checkbox" checked={npc.publicGoal === true} onChange={event => {
+                    const publicGoal = event.target.checked;
+                    setDraft({...draft, npcs:draft.npcs?.map((entry,position) => position === index ? {...entry, publicGoal} : entry)});
+                }}/>向玩家公开{npc.name}的行动目标：{npc.goal}
+            </label> : null)}
             {draft.facts.map((fact,i) => <div key={i}><blockquote>{fact.quote}</blockquote>
                 <label className="flex min-h-11 items-center gap-2">
                     <input type="checkbox" checked={fact.public === true} onChange={event => {
