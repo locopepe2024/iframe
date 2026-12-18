@@ -21,9 +21,10 @@ export default function InteractiveStory() {
     useEffect(() => {
         let active = true;
         const identity = getApiKeyIdentity();
-        setSelected(new URLSearchParams(location.search).get("book") || "");
+        const book = new URLSearchParams(location.search).get("book") || "";
+        setSelected(book === "wulin" && process.env.NEXT_PUBLIC_DISABLE_WULIN === "true" ? "" : book);
         setWorks([]);
-        if (new URLSearchParams(location.search).get("book") === "wulin") {
+        if (book === "wulin" && process.env.NEXT_PUBLIC_DISABLE_WULIN !== "true") {
             setStatus("");
             return;
         }
@@ -67,9 +68,9 @@ export default function InteractiveStory() {
         {!selected && <div className="grid gap-3 sm:grid-cols-2">{works.map(work => <a className={tile} key={work.id} href={"/interactive-story?book=" + encodeURIComponent(work.id)}>
             <h2 className="font-semibold">{work.title}</h2><p>已发布 {work.episodes.length} 集</p>
         </a>)}
-            <a className={tile} href="/interactive-story?book=wulin">
+            {process.env.NEXT_PUBLIC_DISABLE_WULIN !== "true" && <a className={tile} href="/interactive-story?book=wulin">
                 <h2 className="font-semibold">武林传</h2><p>青溪镇酒馆 · 主题试玩</p>
-            </a>
+            </a>}
         </div>}
         {current && <ol className="space-y-3">{current.episodes.map(episode => <li key={episode.id} className={tile}>
             <a className="float-right min-h-11 px-3" href={"/tavern?" + new URLSearchParams({book:current.id, published:episode.id})}>开始 / 继续</a>
