@@ -53,6 +53,17 @@ export function parsePerformance(raw: string, lead = "", roster?: ScriptNpc[]) {
     };
 }
 
+export function dialogueLines(lead:string, voiceId:string | undefined, roster:ScriptNpc[] | undefined, text:string, speeches?:Speech[]) {
+    const lines: {text:string; voiceId:string; lead:boolean}[] = [];
+    for (const speech of speeches?.length ? speeches : [{speaker:lead, text, speakerId:undefined}]) {
+        const main = !speech.speakerId && speech.speaker === lead;
+        const person = roster?.find(candidate => candidate.present && (speech.speakerId ? candidate.id === speech.speakerId : candidate.name === speech.speaker));
+        const voice = main ? voiceId : person?.voiceId;
+        if (voice && speech.text.trim()) lines.push({text:speech.text, voiceId:voice, lead:main});
+    }
+    return lines;
+}
+
 export function useDialogueAudio() {
     const generation = useRef(0);
     const cache = useRef(new Map<string, string>());
@@ -82,11 +93,11 @@ export function useDialogueAudio() {
         const key = JSON.stringify([voice_id, text, instructions]);
         function report(state:string) {
             if (active.current !== report) return;
+            if (["completed","failed","interrupted","synthesis_failed"].includes(state)) active.current = null;
             log(state);
             if (state === "playing") setStatus("");
             if (state === "blocked") setStatus("请点播放收听对白。");
             if (state === "failed") { cache.current.delete(key); setStatus("音频播放失败，请重新播放。"); }
-            if (["completed","failed","interrupted","synthesis_failed"].includes(state)) active.current = null;
         }
         active.current = report;
         report("synthesizing");
