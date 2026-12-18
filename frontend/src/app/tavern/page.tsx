@@ -158,6 +158,26 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
     const [scene, setScene] = useState(published ? cards.length : 0);
     const visual = useRef<VisualHandle>(null);
     const [spoken, setSpoken] = useState(false);
+    const autoRead = useRef(false);
+    useEffect(() => {
+        try {
+            autoRead.current = localStorage.getItem(`tavern.autoRead.${player}`) === "on";
+        } catch {
+            autoRead.current = false;
+        }
+        setSpoken(autoRead.current);
+    }, [identity, player]);
+    function changeAutoRead(enabled: boolean) {
+        if (owner.current !== playtestPrefix()) return;
+        autoRead.current = enabled;
+        if (!enabled) stopVoice();
+        setSpoken(enabled);
+        try {
+            localStorage.setItem(`tavern.autoRead.${player}`, enabled ? "on" : "off");
+        } catch {
+            toast.error("浏览器无法保存朗读设置，本次仍可使用。");
+        }
+    }
     const {stop:stopVoice, clearAudio, speak, clip, element, status:voiceStatus} = useDialogueAudio();
     const [departed,setDeparted] = useState(false);
     const [party,setParty]=useState<StoryParty | null>(chosen);
@@ -242,7 +262,26 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
         return () => { active = false; };
     }, [builtin, identity]);
     const currentVoice = catalogVoice?.owner === identity && catalogVoice.binding === builtin?.voice_id ? catalogVoice : null;
-    const voice = published ? publishedVoice(card.name, published.leadVoice) : draft?.leadAsset ? (draft.leadVoice ? {name:card.name,voice_id:draft.leadVoice} : null) : currentVoice?.id ? {name:card.name,voice_id:currentVoice.id} : null;
+    const voiceScope = published?.id && !published.leadVoice?.trim() && player
+        ? `tavern.personalVoice.${JSON.stringify([player, published.id, party?.player || published.player, branch])}` : "";
+    const [personal, setPersonal] = useState<{scope:string; options:Awaited<ReturnType<typeof voiceCatalog.getVoices>>; selected:string} | null>(null);
+    const [reloadVoices, setReloadVoices] = useState(0);
+    useEffect(() => {
+        setPersonal(null);
+        if (!voiceScope) return;
+        let cancelled = false;
+        voiceCatalog.getVoices().then(options => {
+            if (cancelled) return;
+            let saved = "";
+            try { saved = localStorage.getItem(voiceScope) || ""; } catch { saved = ""; }
+            setPersonal({scope:voiceScope, options, selected:options.some(item => item.id === saved) ? saved : ""});
+        }).catch(() => {
+            if (!cancelled) setPersonal({scope:voiceScope, options:[], selected:""});
+        });
+        return () => { cancelled = true; };
+    }, [voiceScope, reloadVoices]);
+    const personalVoice = personal?.scope === voiceScope ? personal : null;
+    const voice = published ? publishedVoice(card.name, personalVoice?.selected || published.leadVoice) : draft?.leadAsset ? (draft.leadVoice ? {name:card.name,voice_id:draft.leadVoice} : null) : currentVoice?.id ? {name:card.name,voice_id:currentVoice.id} : null;
     const roleProfiles = [{name: card.name, key: profileKey}, ...(draft?.npcs ?? []).filter(person => person.present && person.id).map(person => ({
         name: person.name,
         key: dispositionKey(playerPrefix, branch, draft?.scriptId || draft?.id || `builtin:${scene}`, `npc:${person.id}`),
@@ -372,7 +411,7 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
         const q = (option ?? question).trim();
         const modeForTurn = option ? "自动" : mode;
         if (!q || pending || syncing || ended || owner.current !== playtestPrefix()) return;
-        const generation = stopVoice();
+        stopVoice();
         const wantsVoice = spoken && hasVoice;
         const decideExit = scene === 1 && place === "原场景" && /^(?:江灼[，, ]*)?你走吧[。！!]*$/.test(q) && modeForTurn !== "观察";
         const asksLocation = /^(?:这是哪里|这是哪儿|这里是哪里|我们在哪[里儿]|我在哪[里儿])[？?。！!]*$/.test(q);
@@ -398,9 +437,14 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
             catch { setLogStatus("试玩记录保存失败，请检查浏览器存储空间。"); }
         }
         function perform(text:string, emotion:string | null, speeches?:Turn["speeches"]) {
-            if (!wantsVoice) return;
+            if (!autoRead.current || !hasVoice) return;
+            const lines = linesFor(text, speeches);
+            if (!lines.length) {
+                toast.error(`${speeches?.[0]?.speaker || card.name}没有匹配到可用音色，本轮未朗读。`);
+                return;
+            }
             const events: {state:string; at:number}[] = [];
-            playLines(generation, linesFor(text, speeches), emotion, (state, voiceId) => {
+            playLines(stopVoice(), lines, emotion, (state, voiceId) => {
                 events.push({state,at:Date.now()});
                 record({performance:{asset, voice_id:voiceId, emotion, playback:state, events}});
             });
@@ -757,8 +801,26 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <RoleSettings key={profileKey} roles={roleProfiles} disabled={pending || syncing || !getApiKeyIdentity()} active={() => owner.current === playtestPrefix()} />
+        {voiceScope && <div className="flex flex-wrap items-center gap-2 px-4 text-sm">
+            {!personalVoice ? "正在读取可用音色…" : personalVoice.options.length ? <label>{card.name} · 本机存档音色
+                <select className="min-h-11 max-w-full text-base" disabled={pending || syncing} value={personalVoice.selected} onChange={event => {
+                    if (owner.current !== playtestPrefix()) return;
+                    const selected = event.target.value;
+                    if (selected && !personalVoice.options.some(item => item.id === selected)) return;
+                    clearAudio();
+                    setPersonal({...personalVoice, selected});
+                    try {
+                        if (selected) localStorage.setItem(voiceScope, selected);
+                        else localStorage.removeItem(voiceScope);
+                    } catch { toast.error("音色仅在本次打开期间生效。"); }
+                }}>
+                    <option value="">选择音色</option>
+                    {personalVoice.options.map(item => <option key={item.id} value={item.id}>{"name" in item && typeof item.name === "string" ? item.name : item.id}</option>)}
+                </select>
+            </label> : <button type="button" className="min-h-11" onClick={() => setReloadVoices(value => value + 1)}>暂无可用音色，重新读取</button>}
+        </div>}
         {hasVoice ? <div className="flex flex-wrap items-center gap-x-3 px-4 text-sm">
-            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event=>{stopVoice();setSpoken(event.target.checked);}} />自动朗读角色对白</label>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event => changeAutoRead(event.target.checked)} />自动朗读角色对白</label>
             {voice && <button type="button" className="flex min-h-11 items-center gap-1" disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(`你好，我是${voice.name}。`)}><Volume2 size={16} aria-hidden />试听音色</button>}
         </div> : <p className="text-sm text-text-secondary">{card.name}尚未绑定音色</p>}
         {builtin && currentVoice && !currentVoice.id && <p role="status">{currentVoice.failed ? "无法读取音色目录，请检查语音设置后刷新。" : `当前语音网关未提供${card.name}绑定的音色，请检查语音设置。`}</p>}
@@ -770,6 +832,9 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
                 <pre className="whitespace-pre-wrap break-words">{JSON.stringify(characterState(turns, card.name, !!draft), null, 2)}</pre>
             </details>}
             {turns.map(({question: q, reply, emotion, narration, fromCard, messages, lore, playerDelivery}, i) => {
+                const speeches = turns[i].speeches;
+                const playable = linesFor(reply ?? "", speeches);
+                const speakerName = speeches?.[0]?.speaker || card.name;
                 return <article key={i} className="border-t border-glass-border pt-3">
                     {!(turns[i].picked && turns[i-1]?.choices?.includes(q)) && <p className="font-medium">{q}</p>}
                     {playerDelivery && deliveryText(playerDelivery) && <small className="text-text-secondary">{deliveryText(playerDelivery)}</small>}
@@ -792,7 +857,10 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
                         active={i === turns.length - 1 && !ended} disabled={pending || syncing}
                         selected={turns[i+1]?.picked ? turns[i+1].question : undefined}
                         onChoose={label => void send(label)} /> : null}
-                    {reply && linesFor(reply, turns[i].speeches).length > 0 && <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center" title="播放对白" aria-label={`播放第${i+1}条对白`} disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(reply, emotion, turns[i].speeches)}><Volume2 size={18} aria-hidden /></button>}
+                    {(speeches?.length || reply) ? <div className="flex items-center gap-2">
+                        <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center disabled:opacity-50" title="播放对白" aria-label={`播放第${i+1}条对白`} disabled={!playable.length || pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(reply ?? "", emotion, speeches)}><Volume2 size={18} aria-hidden /></button>
+                        {!playable.length && <span className="text-sm text-text-secondary">{speakerName}暂无可用音色</span>}
+                    </div> : null}
                     {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书命中 {lore?.matched ?? 0} 条，注入 {lore?.injected.length ?? 0} 条</summary>
                     {lore?.injected.map(entry => <p key={entry.id}>{entry.content}</p>)}
                     <pre className="whitespace-pre-wrap break-words">{JSON.stringify(messages, null, 2)}</pre>

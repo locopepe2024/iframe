@@ -272,7 +272,7 @@ it("logs blocked autoplay, manual playback and completion on the original turn",
     preview.mockResolvedValueOnce({url:"/test.mp3"});
     render(<TavernPage/>);
     await screen.findByLabelText("试玩提问");
-    fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
+    fireEvent.click(await screen.findByLabelText("自动朗读角色对白"));
     submit("你是谁");
     await screen.findByText("请点播放收听对白。");
     const audio=screen.getByLabelText("江灼对白");
@@ -294,13 +294,13 @@ it("keeps text available after unstructured replies and failed synthesis", async
     preview.mockResolvedValueOnce({url:"/plain.mp3"}).mockRejectedValueOnce(new Error("unavailable"));
     render(<TavernPage/>);
     await screen.findByLabelText("试玩提问");
-    fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
+    fireEvent.click(await screen.findByLabelText("自动朗读角色对白"));
     submit("等等");
     await screen.findByText("江灼：且慢。");
     await screen.findByLabelText("江灼对白");
     expect(preview).toHaveBeenCalledWith(expect.objectContaining({text:"且慢。",instructions:"平静"}));
     submit("你是谁");
-    await screen.findByText("对白朗读暂时不可用。");
+    await screen.findByText("对白合成失败，请点击播放重试。");
     submit("观察四周");
     expect(records().map(row=>row.performance?.playback)).toEqual(["interrupted","synthesis_failed",undefined]);
 });
@@ -308,7 +308,7 @@ it("previews the voice and replays a single line without another synthesis", asy
     preview.mockResolvedValue({url:"/voice.mp3"});
     render(<TavernPage/>);
     await screen.findByLabelText("试玩提问");
-    fireEvent.click(screen.getByRole("button",{name:"试听音色"}));
+    fireEvent.click(await screen.findByRole("button",{name:"试听音色"}));
     await screen.findByLabelText("江灼对白");
     submit("你是谁");
     const play = screen.getByRole("button",{name:"播放第1条对白"});
@@ -325,7 +325,7 @@ it("discards delayed synthesis after switching off", async()=>{
     preview.mockReturnValueOnce(pending);
     render(<TavernPage/>);
     await screen.findByLabelText("试玩提问");
-    const toggle = screen.getByLabelText("自动朗读角色对白");
+    const toggle = await screen.findByLabelText("自动朗读角色对白");
     fireEvent.click(toggle);
     submit("你是谁");
     fireEvent.click(toggle);
@@ -352,7 +352,17 @@ it("keeps one session across the duel, refusal, departure and next opening",asyn
     expect(rows.map(row=>row.turn)).toEqual([1,2,3,4]);
     expect(rows[2]).toMatchObject({dialogue:{speaker:"江灼"},action:{actor:"江灼"},narration:expect.stringContaining("离开"),state_delta:{exit:"江灼"},scene:{npcs:[{present_in_scene:false},{present_in_scene:true}]}});
 });
-vi.mock("@/lib/api", () => ({ API_URL: "", api:{previewVoice:preview, listSeries:async()=>[], getProjects:async()=>[]}, authenticatedFetch: (url:string,options:unknown) => url.endsWith("/tavern/player") ? Promise.resolve({ok:true,json:async () => ({player:"a".repeat(64)})}) : send(url,options), getApiKeyIdentity: () => "test" }));
+vi.mock("@/lib/api", () => ({ API_URL: "", api:{getVoices:async()=>[{id:"uniart:speech-2.8-turbo:female-yujie-jingpin"}], previewVoice:preview, listSeries:async()=>[], getProjects:async()=>[]}, authenticatedFetch: (url:string,options:unknown) => url.endsWith("/tavern/player") ? Promise.resolve({ok:true,json:async () => ({player:"a".repeat(64)})}) : send(url,options), getApiKeyIdentity: () => "test" }));
+
+it("restores auto-read after reopening without synthesizing existing dialogue", async () => {
+    window.history.replaceState(null, "", "/tavern#after");
+    const first = render(<TavernPage />);
+    fireEvent.click(await screen.findByLabelText("自动朗读角色对白"));
+    first.unmount();
+    render(<TavernPage />);
+    expect((await screen.findByLabelText("自动朗读角色对白") as HTMLInputElement).checked).toBe(true);
+    expect(preview).not.toHaveBeenCalled();
+});
 
 it("guides angry delivery only for spoken turns and preserves the model's punctuation", async () => {
     window.history.replaceState(null, "", "/tavern#before");
@@ -398,7 +408,7 @@ it("keeps player delivery through retries, separate from the character voice", a
     preview.mockResolvedValue({ url: "/test.mp3" });
     render(<TavernPage />);
     await screen.findByLabelText("试玩提问");
-    fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
+    fireEvent.click(await screen.findByLabelText("自动朗读角色对白"));
     fireEvent.change(screen.getByLabelText("玩家情绪"), { target: { value: "愤怒" } });
     fireEvent.change(screen.getByLabelText("情绪强度"), { target: { value: "强" } });
     fireEvent.change(screen.getByLabelText("表达意图"), { target: { value: "讥讽" } });
@@ -454,7 +464,7 @@ it("reads the performed line with Jiang Zhuo's voice and skips scene observation
     preview.mockResolvedValue({url:"/studio/media/test.mp3"});
     render(<TavernPage />);
     await screen.findByLabelText("试玩提问");
-    fireEvent.click(screen.getByLabelText("自动朗读角色对白"));
+    fireEvent.click(await screen.findByLabelText("自动朗读角色对白"));
     for (const question of ["你怎么看？", "这是哪里"]) {
         fireEvent.change(screen.getByLabelText("试玩提问"), {target:{value:question}});
         fireEvent.click(screen.getByRole("button", {name:"发送"}));
