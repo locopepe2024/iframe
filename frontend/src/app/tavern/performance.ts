@@ -35,6 +35,20 @@ export class DialogueError extends Error {
     constructor(readonly category: string) { super('Invalid dialogue'); }
 }
 
+function parseTurnObject(source: string) {
+    try {
+        return JSON.parse(source);
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        const repaired = source.replace(/"(?:[^"\\]|\\[\s\S])*"|,(?=\s*[}\]])/g, (token, offset) => {
+            if (token !== ',') return token.replace(/[\r\n\t]/g, char => JSON.stringify(char).slice(1, -1));
+            return /[\[,{]$/.test(source.slice(0, offset).trimEnd()) ? token : '';
+        });
+        if (repaired === source) throw error;
+        return JSON.parse(repaired);
+    }
+}
+
 function readTurn(raw: string, lead: string, roster?: ScriptNpc[]) {
     const text = raw.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, '')
         .split(/<\|?channel\|?>|<\|(?:end|start|im_end)\|>|<\/?think>/i, 1)[0].trim()
@@ -57,7 +71,7 @@ function readTurn(raw: string, lead: string, roster?: ScriptNpc[]) {
             if (char === "]") arrays--;
             if (depth === 1 && arrays === 0 && char === ",") lastField = index;
             if (char === "{" && depth++ === 0) offset = index;
-            if (char === "}" && --depth === 0) blocks.push(JSON.parse(text.slice(offset, index + 1)));
+            if (char === "}" && --depth === 0) blocks.push(parseTurnObject(text.slice(offset, index + 1)));
         }
         if (depth) {
             const boundary = lastField > offset ? lastField : offset;
@@ -65,7 +79,7 @@ function readTurn(raw: string, lead: string, roster?: ScriptNpc[]) {
             if (!/^\s*"(?:choices|exploration|storyObject|motivation|feeling|relationship|emotion)"\s*:/.test(field)) {
                 throw new Error("Incomplete dialogue");
             }
-            if (boundary > offset) blocks.push(JSON.parse(text.slice(offset, boundary) + "}"));
+            if (boundary > offset) blocks.push(parseTurnObject(text.slice(offset, boundary) + "}"));
             else if (!blocks.length) throw new Error("Incomplete dialogue");
         }
     }
@@ -121,6 +135,7 @@ function parseDialogue(raw: string, lead: string, roster?: ScriptNpc[]) {
                 continue;
             }
             if (speeches.length === 4) break;
+            if (lead && roster?.length === 0 && speaker !== lead) throw new DialogueError('unknown_label');
             if (!speaker || speaker.length > 24 || /[：:\r\n]|^(玩家|旁白|用户|我|你)$/.test(speaker) || !text) throw new DialogueError('invalid_speech');
             const person = roster?.find(candidate => npcNames(candidate).includes(speaker));
             if (person && !person.present) throw new Error("该人物本场不在场");

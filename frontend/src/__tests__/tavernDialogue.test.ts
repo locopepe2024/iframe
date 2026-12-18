@@ -11,6 +11,14 @@ it('keeps narration and punctuation separate from the speaking character', () =>
     expect(() => parsePerformance('<think>未完成', '沈知晚', [])).toThrow();
 });
 
+it('recovers literal line breaks and trailing commas without rewriting quoted punctuation', () => {
+    const raw = '{"speeches":[{"speaker":"沈知晚","text":"看这里,}\n再看照片。",},],}';
+    expect(parsePerformance(raw, '沈知晚', []).speeches).toEqual([{speaker:'沈知晚', text:'看这里,}\n再看照片。'}]);
+    expect(() => parsePerformance(raw.replace('沈知晚', '陌生人'), '沈知晚', [])).toThrow();
+    expect(() => parsePerformance(raw.slice(0, raw.indexOf('再看')), '沈知晚', [])).toThrow();
+    expect(() => parsePerformance('{"line":"没结束",,"emotion":"平静"}', '沈知晚', [])).toThrow();
+});
+
 it('only merges duplicate fields when values agree', () => {
     const raw = '{"line":"先看看倒影。","emotion":"高兴"}';
     expect(parsePerformance(raw + '{"emotion":"高兴"}').reply).toBe('先看看倒影。');
