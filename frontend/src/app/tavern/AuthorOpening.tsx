@@ -52,9 +52,9 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
     const scriptId = seriesId || selected;
     const scripts = new Map(openings.flatMap(item => item.scriptId && item.scriptName ? [[item.scriptId,item.scriptName] as const] : []));
 
-    const [source, setSource] = useState("武林传·苍桐 60集完整版 · 第2集长街收剑");
-    const [excerpt, setExcerpt] = useState(sample);
-    const [name, setName] = useState("江灼");
+    const [source, setSource] = useState("");
+    const [excerpt, setExcerpt] = useState("");
+    const [name, setName] = useState("");
     const [draft, setDraft] = useState<Opening | null>(null);
     const [castNames,setCastNames] = useState<string[]>([]);
     const [busy,setBusy] = useState(false);
@@ -85,7 +85,7 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
             const match = items.find((item:{id:string}) => item.id === series);
             if (match) setScriptName(displayName(match));
         }).catch(() => {});
-        setExpanded(true); setSource(""); setExcerpt(""); setName("");
+        setExpanded(true); setLeadAsset(""); setManual(false); setAssets([]); setSource(""); setExcerpt(""); setName("");
         setImportStatus("读取本集原文中…");
         (standalone ? api.getProject(episode).then(project => project.series_id ? [] : [project]) : api.getSeriesEpisodes(series)).then(items => {
             if (!active) return;
@@ -131,7 +131,7 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
         setAssetStatus("正在读取角色…");
         Promise.all([api.getAssetReferenceIndex(projectId),api.getProject(projectId).catch(() => null)]).then(([index,project]) => {
             if (!active) return;
-            const entries = projectRoles(projectId,index.assets,Array.isArray(project?.characters) ? project.characters : []);
+            const entries = projectRoles(projectId,index.assets.filter(item => item.source_scope !== "global"),Array.isArray(project?.characters) ? project.characters : []);
             setAssets(entries);
             setAssetStatus(entries.length ? "" : "这个项目还没有角色，可以手动添加。");
         }).catch(() => { if (active) setAssetStatus("暂时无法读取角色，可换个项目或手动填写。"); });
@@ -161,7 +161,7 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
         const models: Record<string, ScriptWritingModel | undefined> = {llm:"llm-nf-all",deepseek:"deepseek-v4.1-flash"};
         if (!projectId || (provider !== "local_llm" && !models[provider])) throw new Error("请选择项目和可用模型");
         const resource = {project_id: projectId};
-        const role = assets.find(person => person.name === name.trim());
+        const role = assets.find(person => person.id === leadAsset);
         let job = await scriptEditorApi.startScriptRewrite({
             ...resource, title:source.trim().slice(0,160), model:models[provider],
             selected_text:excerpt, before_text:"", after_text:"",
@@ -201,12 +201,12 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
             return matches.length === 1 ? {...newNpc(label),id:matches[0].id,persona:matches[0].persona} : newNpc(label);
         });
         const speech = paragraphs.find(line => line.includes(name.trim()) && line.includes("：“"));
-        const binding = leadAsset || assets.find(asset => asset.name === name.trim())?.id;
+        const binding = leadAsset || undefined;
         const savedLead = leadAsset && current?.leadAsset === leadAsset ? current : undefined;
         const lead = assets.find(asset => asset.id === binding) ?? (savedLead && {
             persona: savedLead.leadPersona, voiceId: savedLead.leadVoice,
         });
-        setDraft({ leadPersona:lead?.persona,leadVoice:lead?.voiceId,leadAsset:binding,episodeId:new URLSearchParams(location.search).get("storyEpisode") || undefined,sceneId:new URLSearchParams(location.search).get("storyScene") || undefined, source: source.trim(), excerpt, name: name.trim(), cast: name.trim(), npcs, player: excerpt === sample ? "街边见证人" : "访客",
+        setDraft({ leadPersona:lead?.persona,leadVoice:lead?.voiceId,leadAsset:binding,episodeId:new URLSearchParams(location.search).get("storyEpisode") || undefined,sceneId:new URLSearchParams(location.search).get("storyScene") || undefined, source: source.trim(), excerpt, name: name.trim(), cast: name.trim(), npcs, player: "访客",
             greeting: generated || speech?.match(/：“([^”]+)”/)?.[1] || paragraphs.find(line => line.startsWith(name.trim()+"：") || line.startsWith(name.trim()+":"))?.slice(name.trim().length+1).trim() || paragraphs.find(line=>line.includes(name.trim()))?.slice(0,240) || "",
             facts: paragraphs.map(quote => ({quote, text: quote})) });
     }
@@ -247,15 +247,15 @@ export function AuthorOpening({ onSave, current, openings }: { openings: Opening
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select></label>
         {assetStatus && <p role="status">{assetStatus}</p>}
-        <label>主要对话对象<select className={field} value={manual ? "manual" : leadAsset || assets.find(asset => asset.name === name)?.id || name} onChange={event => {
+        <label>主要对话对象<select className={field} value={manual ? "manual" : leadAsset || name} onChange={event => {
             const value = event.target.value;
             const asset = assets.find(item => item.id === value);
             setManual(value === "manual"); setLeadAsset(asset?.id ?? ""); setName(asset?.name ?? (value === "manual" ? "" : value)); setDraft(null);
         }}>
             <option value="">选择与你对话的人物</option>
             {assets.map((asset,index) => <option key={asset.id} value={asset.id}>{asset.name}{assets.filter(item => item.name === asset.name).length > 1 ? ` · 角色 ${index+1}` : ""}</option>)}
-            {Array.from(seriesId ? available : new Set([...library.map(person => person.name),...speakers,name])).filter(label => label && !assets.some(asset => asset.name === label)).map(label => <option key={label} value={label}>{label} · 剧本文字</option>)}
-            {leadAsset && !assets.some(item => item.id === leadAsset) && <option value={leadAsset}>{name} · 已绑定</option>}
+            {Array.from(seriesId ? available : new Set([...library.map(person => person.name),...speakers,name])).filter(label => label).map(label => <option key={label} value={label}>{label} · 剧本文字</option>)}
+            {leadAsset && !assets.some(item => item.id === leadAsset) && <option value={leadAsset}>{name} · 待核验</option>}
             {(!seriesId || !available.size) && <option value="manual">手动添加人物…</option>}
         </select></label>
         {leadAsset && <p className="whitespace-pre-line text-sm text-text-secondary">{assets.find(asset => asset.id === leadAsset)?.persona || draft?.leadPersona || "项目未提供可用的人格资料，将依据本场剧本对话。"}</p>}

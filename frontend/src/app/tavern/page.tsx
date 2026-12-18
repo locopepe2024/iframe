@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { hasStorySource } from "./storySource";
 import { StoryChoiceCard } from "./StoryChoiceCard";
 import { SceneCard, sceneContext, type Exploration } from "./SceneCard";
 import { CharacterIntent, initiative } from "./CharacterIntent";
@@ -138,7 +139,7 @@ function GameSource({identity,player}: {identity:string; player:string}) {
         return () => controller.abort();
     }, [episode, identity, player]);
     if (episode !== null && !opening) return failed ? <p role="alert">剧集暂不可用。<a href="/interactive-story">返回故事大厅</a></p> : <p role="status">正在读取剧集…</p>;
-    if (process.env.NEXT_PUBLIC_DISABLE_WULIN === "true" && !episode && !new URLSearchParams(location.search).get("storyEpisode")) {
+    if (!hasStorySource(new URLSearchParams(location.search))) {
         return <a href="/interactive-story">试玩已下架，返回选择故事</a>;
     }
     if (opening && !chosen) return <PublishedIdentity opening={opening} owner={player} onStart={setChosen} />;
@@ -245,8 +246,7 @@ function PlayerGame({identity,player,published,chosen}: {identity:string; player
         first_mes: draft.greeting, character_book: {...before.data.character_book, entries: []}} : cards[scene];
     const {history: moodHistory, motivation} = stateHistory(turns, card.name, !!draft);
     const profileKey = dispositionKey(playerPrefix, branch, draft?.scriptId || draft?.id || `builtin:${scene}`, draft?.leadAsset || card.name);
-    const matches = Object.entries(characters).filter(([, character]) => character.name === card.name.trim());
-    const asset = draft ? (matches.length === 1 ? matches[0][0] : undefined) : [before, after][scene]?.data.extensions.public_character;
+    const asset = draft ? undefined : [before, after][scene]?.data.extensions.public_character;
     const registered = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
     const builtin = !published && !draft?.leadAsset && registered?.name === card.name.trim() ? registered : null;
     const [catalogVoice, setCatalogVoice] = useState<{owner:string; binding:string; id?:string; failed?:boolean} | null>(null);
