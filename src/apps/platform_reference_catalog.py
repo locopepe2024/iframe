@@ -767,8 +767,8 @@ def _worldbook_project(episode):
 
 def _require_lead(snapshot, work_key, episode_key):
     binding = _lead_binding(snapshot)
-    if not binding:
-        raise ValueError('请在世界书设计中绑定主角色资产后重新提交')
+    if not binding or snapshot.get('confirmedLeadAsset') != snapshot.get('leadAsset'):
+        raise ValueError('请在世界书设计中重新选择并确认主角色资产后提交')
     project, scope, asset_id, container = binding
     invalid = ValueError('主角色资产已失效或不属于本集，请重新选择角色资产后提交')
     if project != snapshot.get('episodeId') or _worldbook_digest([work_key, project]) != episode_key:

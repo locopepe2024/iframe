@@ -5,6 +5,7 @@ import { API_URL, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
 import type { Opening } from "../tavern/AuthorOpening";
 
 function hasLead(row: Opening) {
+    if (!row.leadAsset || row.confirmedLeadAsset !== row.leadAsset) return false;
     try {
         const binding = JSON.parse(row.leadAsset || "null");
         return Array.isArray(binding) && binding.length === 4 && binding.slice(0,3).every(value => typeof value === "string" && value.trim()) && (binding[3] === null || typeof binding[3] === "string");
@@ -43,7 +44,7 @@ export default function WorldBookPublish() {
         try {
             for (const row of rows) {
                 const { episodeId, id } = row;
-                if (!episodeId || !id || selected[episodeId] !== id) continue;
+                if (!hasLead(row) || !episodeId || !id || selected[episodeId] !== id) continue;
                 if (owner !== getApiKeyIdentity()) break;
                 try {
                     const response = await authenticatedFetch(`${API_URL}/platform-reference-library/candidates`, {

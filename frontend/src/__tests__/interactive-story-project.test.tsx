@@ -58,10 +58,11 @@ it('binds only the selected namesake and clears the binding for script text', as
     fireEvent.change(select,{target:{value:binding}});
     fireEvent.click(screen.getByText('仅提取原文'));
     fireEvent.click(screen.getByText('保存并试玩'));
-    expect(save.mock.calls[0][0]).toMatchObject({leadAsset:binding,leadPersona:'性格：b'});
+    expect(save.mock.calls[0][0]).toMatchObject({leadAsset:binding,confirmedLeadAsset:binding,leadPersona:'性格：b'});
     fireEvent.change(select,{target:{value:'沈知晚'}});
     fireEvent.click(screen.getByText('仅提取原文'));
     fireEvent.click(screen.getByText('保存并试玩'));
+    expect(save.mock.calls[1][0].confirmedLeadAsset).toBeUndefined();
     expect(save.mock.calls[1][0].leadAsset).toBeUndefined();
     expect(save.mock.calls[1][0].leadPersona).toBeUndefined();
 });
