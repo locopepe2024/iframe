@@ -744,6 +744,23 @@ def _verified_worldbook(resource: dict[str, Any], path: Path) -> dict[str, Any]:
     return snapshot
 
 
+def _lead_binding(snapshot):
+    try:
+        binding = json.loads(snapshot.get('leadAsset') or '')
+    except (TypeError, ValueError):
+        return None
+    if (isinstance(binding, list) and len(binding) == 4 and
+            all(isinstance(value, str) and value.strip() for value in binding[:3]) and
+            (binding[3] is None or isinstance(binding[3], str))):
+        return binding
+    return None
+
+
+def _require_lead(snapshot):
+    if not _lead_binding(snapshot):
+        raise ValueError('请在世界书设计中绑定主角色资产后重新提交')
+
+
 def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH) -> dict[str, Any]:
     versions = [item for item in _read_manifest(path)['resources']
                 if item.get('kind') == 'worldbook' and item.get('episode_key') == episode]
@@ -762,7 +779,9 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
         if isinstance(actor, dict) and isinstance(actor.get('id'), str) and actor['id'].strip():
             actor_id = actor['id']
             voices[actor_id] = '' if actor_id in voices else actor.get('voiceId', '')
-    same_lead = snapshot['name'] == current['name'] and snapshot.get('leadAsset') == current.get('leadAsset')
+    binding = _lead_binding(snapshot)
+    same_lead = release is active or (binding is not None and binding == _lead_binding(current)
+                                     and snapshot['name'] == current['name'])
     public = {key: snapshot[key] for key in ('name', 'player', 'greeting')}
     npcs = []
     for npc in snapshot.get('npcs') or []:
@@ -792,6 +811,7 @@ def submit_worldbook_candidate(*, creator_profile_id: str, series_id: str, episo
         raise ValueError("请确认剧集、标题和发布授权")
     if not snapshot or snapshot.get("episodeId") != episode_id:
         raise ValueError("剧集版本不匹配")
+    _require_lead(snapshot)
 
     work = _worldbook_digest([creator_profile_id, series_id])
     episode = _worldbook_digest([work, episode_id])
@@ -850,7 +870,7 @@ def promote_resource(
         if resource["kind"] == "worldbook":
             if not expected_hash:
                 raise ValueError("缺少审核版本")
-            _verified_worldbook(resource, path)
+            _require_lead(_verified_worldbook(resource, path))
             for previous in manifest["resources"]:
                 if previous.get("kind") != "worldbook" or previous["episode_key"] != resource["episode_key"]:
                     continue

@@ -5,12 +5,19 @@ import pytest
 from src.apps import platform_reference_catalog as catalog
 
 
+@pytest.mark.parametrize('asset', [None, ' ', '[]', '["pier","project","",null]'])
+def test_reject_unbound_lead(tmp_path, asset):
+    with pytest.raises(ValueError, match='主角色'):
+        catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
+            title='码头', snapshot={'episodeId':'pier', 'leadAsset':asset}, rights_confirmed=True, path=tmp_path/'manifest.json')
+
+
 def test_regular_account_can_submit_but_candidate_is_private(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: False)
     path = tmp_path / 'manifest.json'
     candidate = catalog.submit_worldbook_candidate(
         creator_profile_id='player', series_id='fog', episode_id='pier', title='码头',
-        snapshot={'episodeId': 'pier'}, rights_confirmed=True, path=path,
+        snapshot={'episodeId': 'pier', 'leadAsset':'["pier","project","captain",null]'}, rights_confirmed=True, path=path,
     )
     assert candidate['status'] == 'candidate'
     assert not catalog.list_resources(path=path)['resources']
@@ -24,7 +31,7 @@ def test_incremental_release(tmp_path, monkeypatch):
     def submit(episode, secret, owner="author"):
         return catalog.submit_worldbook_candidate(
             creator_profile_id=owner, series_id="fog", episode_id=episode, title="雾港夜航",
-            snapshot={"episodeId": episode, "facts": [secret]}, rights_confirmed=True, path=path,
+            snapshot={"episodeId": episode, "facts": [secret], 'leadAsset':json.dumps([episode,'project','captain',None])}, rights_confirmed=True, path=path,
         )
 
     def approve(item):
@@ -76,7 +83,7 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: owner == 'author')
     def release(text):
         item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
-            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'leadVoice':'voice-old' if text == '你好' else 'voice-new',
+            title='码头', snapshot={'episodeId':'pier', 'leadAsset':'["pier","project","captain",null]', 'name':'船员', 'player':'访客', 'greeting':text, 'leadVoice':'voice-old' if text == '你好' else 'voice-new',
             'npcs':[
                 {'id':'keeper', 'name':'掌柜', 'present':text == '你好', 'location':'粮铺', 'voiceId':'' if text == '你好' else 'keeper-new',
                  'goal':'核对账目', 'publicGoal':True, 'knowledge':'秘密账簿'},
