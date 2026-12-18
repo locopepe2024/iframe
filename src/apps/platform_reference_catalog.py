@@ -756,9 +756,40 @@ def _lead_binding(snapshot):
     return None
 
 
-def _require_lead(snapshot):
-    if not _lead_binding(snapshot):
+def _worldbook_project(episode):
+    from .comic_gen.api import pipeline
+
+    script = pipeline.scripts.get(episode)
+    series = (pipeline.get_series(script.series_id, script.owner_profile_id)
+              if script and script.series_id and script.owner_profile_id else None)
+    return script, series
+
+
+def _require_lead(snapshot, work_key, episode_key):
+    binding = _lead_binding(snapshot)
+    if not binding:
         raise ValueError('请在世界书设计中绑定主角色资产后重新提交')
+    project, scope, asset_id, container = binding
+    invalid = ValueError('主角色资产已失效或不属于本集，请重新选择角色资产后提交')
+    if project != snapshot.get('episodeId') or _worldbook_digest([work_key, project]) != episode_key:
+        raise invalid
+    script, series = _worldbook_project(project)
+    if not script or script.id != project or not script.owner_profile_id:
+        raise invalid
+    series_key = f'series:{script.series_id}' if script.series_id else f'project:{project}'
+    if _worldbook_digest([script.owner_profile_id, series_key]) != work_key:
+        raise invalid
+    source = script
+    if scope == 'series' and series and series.id == script.series_id:
+        if any(person.id == asset_id for person in script.characters):
+            raise invalid
+        source = series
+    elif scope != 'episode':
+        raise invalid
+    matches = [person for person in source.characters if person.id == asset_id]
+    if (container != source.id or len(matches) != 1 or
+            matches[0].name.strip() != snapshot.get('name')):
+        raise invalid
 
 
 def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH) -> dict[str, Any]:
@@ -811,10 +842,9 @@ def submit_worldbook_candidate(*, creator_profile_id: str, series_id: str, episo
         raise ValueError("请确认剧集、标题和发布授权")
     if not snapshot or snapshot.get("episodeId") != episode_id:
         raise ValueError("剧集版本不匹配")
-    _require_lead(snapshot)
-
     work = _worldbook_digest([creator_profile_id, series_id])
     episode = _worldbook_digest([work, episode_id])
+    _require_lead(snapshot, work, episode)
     if work_title.strip():
         snapshot = {**snapshot, "publication": {"work_title": work_title.strip()[:200], "episode_number": episode_number}}
     content = _worldbook_digest([episode, title.strip(), snapshot])
@@ -870,7 +900,7 @@ def promote_resource(
         if resource["kind"] == "worldbook":
             if not expected_hash:
                 raise ValueError("缺少审核版本")
-            _require_lead(_verified_worldbook(resource, path))
+            _require_lead(_verified_worldbook(resource, path), resource['work_key'], resource['episode_key'])
             for previous in manifest["resources"]:
                 if previous.get("kind") != "worldbook" or previous["episode_key"] != resource["episode_key"]:
                     continue
