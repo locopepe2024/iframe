@@ -55,7 +55,7 @@ export default function InteractiveStory() {
         </a>)}</div>}
         {current && <ol className="space-y-3">{current.episodes.map(episode => <li key={episode.id} className={tile}>
             <a className="float-right min-h-11 px-3" href={"/tavern?" + new URLSearchParams({book:current.id, published:episode.id})}>开始 / 继续</a>
-            {episode.number > 0 && <span>第 {episode.number} 集 · </span>}{episode.title} <small>第 {episode.revision} 版</small>
+            {episode.number > 0 && <span>第 {episode.number} 集 · </span>}{episode.title}
         </li>)}</ol>}
     </main>;
 }

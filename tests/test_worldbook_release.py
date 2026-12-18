@@ -67,7 +67,7 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
         item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
             title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'leadVoice':'voice-old' if text == '你好' else 'voice-new',
             'npcs':[
-                {'id':'keeper', 'name':'掌柜', 'present':text == '你好', 'location':'粮铺',
+                {'id':'keeper', 'name':'掌柜', 'present':text == '你好', 'location':'粮铺', 'voiceId':'' if text == '你好' else 'keeper-new',
                  'goal':'核对账目', 'publicGoal':True, 'knowledge':'秘密账簿'},
                 {'id':'visitor', 'name':'旅客', 'present':False, 'location':'秘密地点'},
                 {'id':'helper', 'name':'伙计', 'present':True, 'goal':'秘密行动'},
@@ -102,7 +102,12 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
         place='原场景', ended=False, timeline=['到达码头'], positions={'钥匙':'甲'})
     saved = agent_api.write_tavern_save(slot, state, ctx=player)
     release('新版')
-    assert open_for(player) == initial
+    resumed = open_for(player)
+    assert resumed['id'] == initial['id']
+    assert resumed['leadVoice'] == 'voice-new'
+    assert resumed['npcs'][0]['voiceId'] == 'keeper-new'
+    assert resumed['npcs'][0]['present']
+    assert resumed['greeting'] == '你好'
     latest = open_for(author)
     assert latest['greeting'] == '新版' and not latest['npcs'][0]['present']
     assert latest['leadVoice'] == 'voice-new'

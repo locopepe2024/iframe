@@ -756,13 +756,21 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
     if not release:
         raise ValueError('存档版本不可用')
     snapshot = _verified_worldbook(release, path)
+    current = snapshot if release is active else _verified_worldbook(active, path)
+    voices = {}
+    for actor in current.get('npcs') or []:
+        if isinstance(actor, dict) and isinstance(actor.get('id'), str) and actor['id'].strip():
+            actor_id = actor['id']
+            voices[actor_id] = '' if actor_id in voices else actor.get('voiceId', '')
+    same_lead = snapshot['name'] == current['name'] and snapshot.get('leadAsset') == current.get('leadAsset')
     public = {key: snapshot[key] for key in ('name', 'player', 'greeting')}
     npcs = []
     for npc in snapshot.get('npcs') or []:
         if not isinstance(npc, dict) or not npc.get('name'):
             continue
         present = npc.get('present') is True
-        person = {key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona', 'voiceId')}
+        person = {key: npc.get(key, '') for key in ('id', 'name', 'aliases', 'persona')}
+        person['voiceId'] = voices.get(person['id'], '') if isinstance(person['id'], str) else ''
         person.update(present=present, knowledge='', location=npc.get('location', '') if present else '',
                       goal=npc.get('goal', '') if present and npc.get('publicGoal') is True else '')
         npcs.append(person)
@@ -771,7 +779,7 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
              and isinstance(fact.get('text'), str) and fact['text'].strip()]
     return {**public, 'id': release['platform_resource_id'], 'scriptId': release['work_key'],
             'episodeId': episode, 'source': release['title'], 'excerpt': public['greeting'],
-            'leadPersona': snapshot.get('leadPersona', ''), 'leadVoice': snapshot.get('leadVoice', ''),
+            'leadPersona': snapshot.get('leadPersona', ''), 'leadVoice': current.get('leadVoice', '') if same_lead else '',
             'cast': public['name'], 'npcs': npcs, 'facts': facts}
 
 
