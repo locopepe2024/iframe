@@ -133,7 +133,7 @@ function GameSource({identity,player}: {identity:string; player:string}) {
         load().catch(() => { if (!controller.signal.aborted) setFailed(true); });
         return () => controller.abort();
     }, [episode, identity, player]);
-    if (episode !== null && !opening) return failed ? <p role="alert">剧集暂不可用。<a href="/interactive-story">返回故事大厅</a></p> : <p role="status">正在读取剧集版本…</p>;
+    if (episode !== null && !opening) return failed ? <p role="alert">剧集暂不可用。<a href="/interactive-story">返回故事大厅</a></p> : <p role="status">正在读取剧集…</p>;
     return <PlayerGame identity={identity} player={player} published={opening} />;
 }
 

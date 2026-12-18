@@ -1,6 +1,6 @@
 "use client";
 
-import { House, LayoutGrid, Layers, Wand2, Settings, FileText, Film, Box, ImagePlus, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BookOpen, ChevronDown, House, LayoutGrid, Layers, Wand2, Settings, FileText, Film, Box, ImagePlus, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import clsx from "clsx";
@@ -78,6 +78,7 @@ function NavButton({
 export default function GlobalSidebar({ activeTab, onTabChange }: GlobalSidebarProps) {
   const t = useTranslations("nav");
   const [collapsed, setCollapsed] = useState(false);
+  const [storiesOpen, setStoriesOpen] = useState(false);
   useEffect(() => { try { setCollapsed(window.localStorage.getItem("iframe-sidebar-collapsed") === "1"); } catch { /* Storage may be disabled in embedded browsers. */ } }, []);
   const toggleCollapsed = () => setCollapsed(value => { const next = !value; try { window.localStorage.setItem("iframe-sidebar-collapsed", next ? "1" : "0"); } catch { /* Keep the toggle usable without storage. */ } return next; });
 
@@ -118,17 +119,23 @@ export default function GlobalSidebar({ activeTab, onTabChange }: GlobalSidebarP
             {item.id === "playground" && activeTab === "playground" && !collapsed && <PlaygroundSessionSubnav />}
           </div>
         ))}
-        {!isTauri() && <a href="/interactive-story" title="互动故事" className="rounded-lg px-3 py-2 text-text-secondary hover:bg-hover-bg">{collapsed ? "故事" : "互动故事"}</a>}
-        {!isTauri() && <WorldBookLinks compact={collapsed} />}
-        {!isTauri() && <details>
-          <summary className="cursor-pointer px-3 py-2 text-text-secondary" title="青溪镇酒馆">{collapsed ? "酒馆" : "武林传 · 青溪镇酒馆"}</summary>
-          <div className="flex flex-col gap-1 pl-3 text-sm">
-            <a href="/tavern">主题试玩</a>
-            <a href="/tavern#before">江灼 · 交手前</a>
-            <a href="/tavern#after">江灼 · 交手后</a>
-            <a href="/tavern#scout">玄宸阁探子 · 屋檐密谈</a>
+        {!isTauri() && <div>
+          <button type="button" aria-expanded={storiesOpen && !collapsed} aria-controls="story-navigation"
+            title={collapsed ? "沉浸互动" : undefined}
+            onClick={() => {
+              if (collapsed) toggleCollapsed();
+              setStoriesOpen(collapsed || !storiesOpen);
+            }}
+            className="group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left font-medium text-text-secondary hover:bg-hover-bg hover:text-foreground">
+            <BookOpen size={18} strokeWidth={1.8} className="shrink-0 text-text-muted group-hover:text-foreground" />
+            <span className={collapsed ? "sr-only" : "text-base"}>沉浸互动</span>
+            {!collapsed && <ChevronDown size={16} className={clsx("ml-auto transition-transform", storiesOpen && "rotate-180")} />}
+          </button>
+          <div id="story-navigation" hidden={!storiesOpen || collapsed} className="ml-5 border-l border-glass-border pl-2 text-sm">
+            <a href="/interactive-story" className="flex min-h-11 items-center rounded-lg px-3 py-2 text-text-secondary hover:bg-hover-bg">选择故事</a>
+            {storiesOpen && !collapsed && <WorldBookLinks />}
           </div>
-        </details>}
+        </div>}
       </nav>
 
       {/* Settings pinned bottom + version */}
