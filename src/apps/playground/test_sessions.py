@@ -32,6 +32,20 @@ def test_sessions_keep_independent_generation_history(tmp_path: Path):
     assert storage.get_session(second.id).draft.prompt == "fox running"
 
 
+@pytest.mark.parametrize('mode', [PlaygroundMode.T2I, PlaygroundMode.T2V])
+def test_tavern_tasks_stay_out_of_workbench_after_reload(tmp_path: Path, mode):
+    storage = make_storage(tmp_path)
+    service = PlaygroundService(storage)
+    studio = service.create_generation(GenerateRequest(mode=mode, model_id='studio', prompt='draft'))
+    task = service.create_generation(GenerateRequest(mode=mode, model_id='scene', prompt='shot', source='tavern'))
+    assert task.session_id is None
+    restored = make_storage(tmp_path)
+    assert restored.get_generation(task.id).session_id is None
+    assert [session.id for session in restored.list_sessions()] == [studio.session_id]
+    assert [item.id for item in restored.list_history(source='workbench')] == [studio.id]
+    assert {item.id for item in restored.list_history()} == {studio.id, task.id}
+
+
 def test_generation_records_edit_source(tmp_path: Path):
     storage = make_storage(tmp_path)
     service = PlaygroundService(storage)

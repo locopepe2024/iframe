@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 from enum import Enum
 from pydantic import BaseModel, Field, model_validator
 
@@ -61,6 +61,7 @@ class PlaygroundGeneration(BaseModel):
     status: str = Field("pending", description="Generation status: pending/processing/completed/failed")
     error: Optional[str] = Field(None, description="Error message if generation failed")
     created_at: str = Field(..., description="Creation timestamp in ISO 8601 format")
+    source: Literal['workbench', 'tavern'] = 'workbench'
     session_id: Optional[str] = Field(None, description="Owning creation session")
     parent_generation_id: Optional[str] = Field(None, description="Generation used as the editable source for this run")
     owner_user_id: Optional[str] = Field(None, description="Authenticated owning user")
@@ -91,6 +92,7 @@ class GenerateRequest(BaseModel):
     input_media: Optional[List[str]] = Field(None, description="Input file paths for image/video-conditioned modes")
     parameters: Optional[dict] = Field(None, description="Generation parameters (resolution, duration, aspect_ratio, etc.)")
     batch_size: Optional[int] = Field(1, ge=1, le=4, description="Number of outputs to generate (1-4)")
+    source: Literal['workbench', 'tavern'] = 'workbench'
     session_id: Optional[str] = Field(None, description="Creation session for this generation")
     parent_generation_id: Optional[str] = Field(None, description="Generation being edited and continued")
 

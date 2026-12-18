@@ -62,7 +62,7 @@ class PlaygroundService:
             self.storage.resolve_media_reference(value)
             for value in (request.input_media or [])
         ]
-        session = self.storage.ensure_session(request.session_id, request.prompt[:32])
+        session = None if request.source == 'tavern' else self.storage.ensure_session(request.session_id, request.prompt[:32])
         media_names = {}
         for reference, resolved in zip(request.input_media or [], input_media):
             key = urlsplit(reference).path if reference.startswith(("/playground/media/", "/playground/input-media/", "/studio/media/")) else reference
@@ -101,14 +101,16 @@ class PlaygroundService:
             status="pending",
             error=None,
             created_at=datetime.now(timezone.utc).isoformat(),
-            session_id=session.id,
+            source=request.source,
+            session_id=session.id if session else None,
             parent_generation_id=request.parent_generation_id,
             owner_user_id=self.storage.owner_user_id,
             owner_profile_id=self.storage.owner_profile_id,
         )
         self.storage.add_generation(gen)
-        draft.parent_generation_id = gen.id
-        self.storage.save_session_draft(session.id, draft, request.prompt)
+        if session:
+            draft.parent_generation_id = gen.id
+            self.storage.save_session_draft(session.id, draft, request.prompt)
         return gen
 
     def process_generation(self, generation_id: str, *, resume_only: bool = False) -> None:

@@ -105,7 +105,7 @@ class PlaygroundStorage:
                 template.owner_user_id = self.owner_user_id
                 template.owner_profile_id = self.owner_profile_id
                 owner_changed = True
-        legacy = [generation for generation in self._history if not generation.session_id]
+        legacy = [generation for generation in self._history if generation.source == 'workbench' and not generation.session_id]
         if not legacy:
             if owner_changed:
                 self._save_history()
@@ -213,11 +213,11 @@ class PlaygroundStorage:
         return value
 
     def list_history(
-        self, limit: int = 50, offset: int = 0, session_id: Optional[str] = None
+        self, limit: int = 50, offset: int = 0, session_id: Optional[str] = None, *, source: Optional[str] = None
     ) -> List[PlaygroundGeneration]:
         """Return paginated history, newest first."""
         history = self._history if not session_id else [generation for generation in self._history if generation.session_id == session_id]
-        ordered = list(reversed(history))
+        ordered = [item for item in reversed(history) if source is None or item.source == source]
         return ordered[offset : offset + limit]
 
     def update_generation(self, gen: PlaygroundGeneration) -> None:
