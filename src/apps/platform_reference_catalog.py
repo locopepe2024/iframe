@@ -786,7 +786,7 @@ def published_opening(episode: str, pinned: str = '', path: Path = MANIFEST_PATH
 def submit_worldbook_candidate(*, creator_profile_id: str, series_id: str, episode_id: str,
                                title: str, snapshot: dict[str, Any], rights_confirmed: bool,
                                path: Path = MANIFEST_PATH, work_title: str = "", episode_number: int = 0) -> dict[str, Any]:
-    if not creator_profile_id or not publisher_is_authorized(creator_profile_id):
+    if not creator_profile_id:
         raise PermissionError("没有素材发布权限")
     if not rights_confirmed or not series_id or not episode_id or not 0 < len(title.strip()) <= 200:
         raise ValueError("请确认剧集、标题和发布授权")

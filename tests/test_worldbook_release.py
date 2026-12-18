@@ -5,6 +5,17 @@ import pytest
 from src.apps import platform_reference_catalog as catalog
 
 
+def test_regular_account_can_submit_but_candidate_is_private(tmp_path, monkeypatch):
+    monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: False)
+    path = tmp_path / 'manifest.json'
+    candidate = catalog.submit_worldbook_candidate(
+        creator_profile_id='player', series_id='fog', episode_id='pier', title='码头',
+        snapshot={'episodeId': 'pier'}, rights_confirmed=True, path=path,
+    )
+    assert candidate['status'] == 'candidate'
+    assert not catalog.list_resources(path=path)['resources']
+
+
 def test_incremental_release(tmp_path, monkeypatch):
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps({"schema_version": 1, "resources": []}))
@@ -20,7 +31,7 @@ def test_incremental_release(tmp_path, monkeypatch):
         catalog.promote_resource(item["platform_resource_id"], "reviewer", item["provenance"]["content_sha256"], path)
 
     with pytest.raises(PermissionError):
-        submit("one", "秘密", "player")
+        submit("one", "秘密", "")
     first = submit("one", "秘密")
     assert first["provenance"]["rights_confirmed"] is True
     with pytest.raises(ValueError):

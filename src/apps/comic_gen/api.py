@@ -362,7 +362,7 @@ class WorldbookCandidateRequest(BaseModel):
 
 @app.post("/platform-reference-library/candidates")
 def submit_platform_candidate(request: PlatformCandidateRequest | WorldbookCandidateRequest, user: UserContext = Depends(require_user_context)):
-    if not publisher_is_authorized(user.owner_profile_id):
+    if not isinstance(request, WorldbookCandidateRequest) and not publisher_is_authorized(user.owner_profile_id):
         raise HTTPException(status_code=403, detail="平台候选提交权限不足")
     if isinstance(request, WorldbookCandidateRequest):
         script = pipeline.get_script(request.episode_id, user.owner_profile_id)
