@@ -9,16 +9,119 @@ import { getAssetUrl } from "@/lib/utils";
 
 export type Speech = import("./scriptLibrary").NpcChange & {speakerId?: string; speaker: string; text: string};
 
-export function parsePerformance(raw: string, lead = "", roster?: ScriptNpc[]) {
-    const text = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
-    if (!/^[{\[]/.test(text)) return {reply:text, emotion:null, leave:false};
-    const data = JSON.parse(text);
+export function builtinVoiceId(binding: string, available: {id: string}[]) {
+    const [, model, voice] = binding.split(":");
+    if (!model || !voice) return undefined;
+    const matches = available.filter(item => item.id.split(":").slice(1).join(":") === `${model}:${voice}`);
+    return matches.find(item => item.id === binding)?.id ?? (matches.length === 1 ? matches[0].id : undefined);
+}
+
+export function parsePerformance(raw: string, lead = "", roster?: ScriptNpc[], playerChoice?: string) {
+    const result = parseDialogue(raw, lead, roster);
+    if (playerChoice) {
+        const normalize = (line: string) => line.replace(/[\s，。！？；：、“”‘’「」,.!?:;"']/g, "");
+        const chosen = normalize(playerChoice);
+        const lines = result.speeches?.map(entry => entry.text) ?? result.reply.split(/\r?\n/);
+        if (chosen && lines.some((line: string) => {
+            const body = line.trim().replace(/^(玩家|你|我)[：:]/, "");
+            const dialogue = body.startsWith(lead + "：") || body.startsWith(lead + ":") ? body.slice(lead.length + 1) : body;
+            return normalize(dialogue) === chosen;
+        })) throw new Error("Player choice echoed");
+    }
+    return result;
+}
+
+export class DialogueError extends Error {
+    constructor(readonly category: string) { super('Invalid dialogue'); }
+}
+
+function readTurn(raw: string, lead: string, roster?: ScriptNpc[]) {
+    const text = raw.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, '')
+        .split(/<\|?channel\|?>|<\|(?:end|start|im_end)\|>|<\/?think>/i, 1)[0].trim()
+        .replace(/^```(?:json)?\s*|\s*```$/gi, '').trim()
+        .replace(/^玩家情绪[：:][^\r\n：:]{1,16}、情绪强度[：:][^\r\n：:]{1,12}、表达意图[：:][^\r\n：:]{1,24}(?:\r?\n|$)/, '').trim();
+    if (!text || /<\||\|>/.test(text)) throw new DialogueError('empty_or_control');
+    const start = text.indexOf("{");
+    const prefix = (start < 0 ? text : text.slice(0, start).replace(/```(?:json)?\s*$/i, "")).trim();
+    const blocks: Record<string, unknown>[] = [];
+    if (start >= 0) {
+        let depth = 0, quoted = false, offset = start, lastField = -1, arrays = 0;
+        for (let index = start; index < text.length; index++) {
+            const char = text[index];
+            if (!depth && /\s/.test(char)) continue;
+            if (!depth && char !== "{") throw new DialogueError('unexpected_suffix');
+            if (quoted && char === "\\") { index++; continue; }
+            if (char === '"') quoted = !quoted;
+            if (quoted) continue;
+            if (char === "[") arrays++;
+            if (char === "]") arrays--;
+            if (depth === 1 && arrays === 0 && char === ",") lastField = index;
+            if (char === "{" && depth++ === 0) offset = index;
+            if (char === "}" && --depth === 0) blocks.push(JSON.parse(text.slice(offset, index + 1)));
+        }
+        if (depth) {
+            const boundary = lastField > offset ? lastField : offset;
+            const field = text.slice(boundary + 1);
+            if (!/^\s*"(?:choices|exploration|storyObject|motivation|feeling|relationship|emotion)"\s*:/.test(field)) {
+                throw new Error("Incomplete dialogue");
+            }
+            if (boundary > offset) blocks.push(JSON.parse(text.slice(offset, boundary) + "}"));
+            else if (!blocks.length) throw new Error("Incomplete dialogue");
+        }
+    }
+    const data = Object.create(null);
+    for (const block of blocks) {
+        for (const [key,value] of Object.entries(block)) {
+            if (key in data && JSON.stringify(data[key]) !== JSON.stringify(value)) throw new DialogueError('conflicting_fields');
+            data[key] = value;
+        }
+    }
+    if (!prefix) return data;
+    const names = new Set([lead, ...(roster ?? []).flatMap(person => npcNames(person))]);
+    const labels = Array.from(prefix.matchAll(/(?:^|\s|[。！？…」”])([^\s：:，。！？、…」”]{1,24})[：:]/g))
+        .filter((label, index) => !index || names.has(label[1]) || !/^(注意|提醒|小心|例如|比如|时间|地点|地址|提示|\d{1,2})$/.test(label[1]));
+    if (!labels.length) {
+        if (blocks.length || /[{}\[\]`]|旁白：/.test(prefix)) throw new DialogueError('unlabelled_prefix');
+        return {line:prefix};
+    }
+    const action = prefix.slice(0, labels[0].index! + labels[0][0].length - labels[0][1].length - 1).trim();
+    if (action) {
+        if (!/^[^：:「」“”"`{}\[\]<>]{1,160}。$/.test(action) || data.narration) throw new DialogueError('ambiguous_prefix');
+        data.narration = action;
+    }
+    const lines = [];
+    for (let index = 0; index < labels.length; index++) {
+        const label = labels[index];
+        const speaker = label[1];
+        const next = labels[index + 1];
+        const end = next ? next.index! + next[0].length - next[1].length - 1 : prefix.length;
+        const body = prefix.slice(label.index! + label[0].length, end).trim();
+        if (!body) throw new DialogueError('empty_line');
+        if (speaker === '旁白' || (speaker === lead && /^旁白[：:]/.test(body))) data.narration = body.replace(/^旁白[：:]\s*/, '');
+        else if (names.has(speaker)) lines.push({speaker,text:body});
+        else throw new DialogueError('unknown_label');
+    }
+    if (lines.length) {
+        if (lines.length > 4 || data.speeches) throw new DialogueError('ambiguous_speeches');
+        data.speeches = lines;
+        delete data.line;
+    }
+    return data;
+}
+
+function parseDialogue(raw: string, lead: string, roster?: ScriptNpc[]) {
+    const data = readTurn(raw, lead, roster);
     const speeches: Speech[] = [];
     if (Array.isArray(data?.speeches)) {
-        for (const entry of data.speeches.slice(0, 4)) {
+        for (const entry of data.speeches) {
             const speaker = typeof entry?.speaker === "string" ? entry.speaker.trim() : "";
             const text = typeof entry?.text === "string" ? entry.text.trim() : "";
-            if (!speaker || speaker.length > 24 || /[：:\r\n]|^(玩家|旁白|用户|我|你)$/.test(speaker) || !text) throw new Error("Invalid dialogue");
+            if (speaker === "旁白") {
+                if (text && !data.narration) data.narration = text;
+                continue;
+            }
+            if (speeches.length === 4) break;
+            if (!speaker || speaker.length > 24 || /[：:\r\n]|^(玩家|旁白|用户|我|你)$/.test(speaker) || !text) throw new DialogueError('invalid_speech');
             const person = roster?.find(candidate => npcNames(candidate).includes(speaker));
             if (person && !person.present) throw new Error("该人物本场不在场");
             const promise = entry.promise;
@@ -114,10 +217,13 @@ export function useDialogueAudio() {
             setClip({url:getAssetUrl(url), report});
             setStatus("");
             report("ready");
-        } catch {
+        } catch (error) {
             if (active.current !== report) return;
             report("synthesis_failed");
-            setStatus("对白朗读暂时不可用。");
+            const message = error instanceof Error ? error.message : "";
+            setStatus(message.startsWith("Voice preview failed: 409 ")
+                ? message.includes("不可使用此模型") ? "当前账户无法使用此音色的模型，请在语音设置中核对可用音色。" : "请在设置中检查当前语音网关和 API Key。"
+                : "对白合成失败，请点击播放重试。");
         }
     }
     useEffect(() => {
