@@ -2,6 +2,7 @@ import { characterState, readEvent, type RelationshipEvent } from "./relationshi
 
 export type ScriptIdentity = {id: string; name: string; aliases: string; persona: string};
 export type ScriptNpc = ScriptIdentity & {
+    voiceId?: string;
     knowledge: string; present: boolean; location?: string; goal?: string; publicGoal?: boolean;
 };
 

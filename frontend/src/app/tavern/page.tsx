@@ -21,7 +21,7 @@ import { AuthorOpening, type Opening } from "./AuthorOpening";
 import { publishedVoice } from "./scriptLibrary";
 import { API_URL, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
 import characters from "./publicCharacters.json";
-import { parsePerformance, useDialogueAudio } from "./performance";
+import { dialogueLines, parsePerformance, useDialogueAudio } from "./performance";
 import { classify, destinations, recall, type Intent } from "./sceneRules";
 
 const cards = [before.data, after.data, scout.data];
@@ -221,8 +221,23 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
     const asset = draft ? (matches.length === 1 ? matches[0][0] : undefined) : [before, after][scene]?.data.extensions.public_character;
     const registered = asset && Object.hasOwn(characters, asset) ? characters[asset as keyof typeof characters] : null;
     const voice = published ? publishedVoice(card.name, published.leadVoice) : draft?.leadAsset ? (draft.leadVoice ? {name:card.name,voice_id:draft.leadVoice} : null) : registered?.voice_id && registered.name === card.name.trim() ? registered : null;
-    function playLine(text: string, emotion = "平静") {
-        if (voice && !pending) void speak(stopVoice(), text, voice.voice_id, emotion, () => {});
+    const hasVoice = !!voice || !!draft?.npcs?.some(person => person.present && person.voiceId);
+    function linesFor(text:string, speeches?:Turn["speeches"]) {
+        return dialogueLines(card.name, voice?.voice_id, draft?.npcs, text, speeches);
+    }
+    function playLines(generation:number, lines:ReturnType<typeof linesFor>, emotion:string | null, log?:(state:string, voiceId:string)=>void) {
+        function next(index:number) {
+            const line = lines[index];
+            if (!line) return;
+            void speak(generation, line.text, line.voiceId, line.lead ? emotion : null, state => {
+                log?.(state, line.voiceId);
+                if (state === "completed") next(index + 1);
+            });
+        }
+        next(0);
+    }
+    function playLine(text:string, emotion = "平静", speeches?:Turn["speeches"]) {
+        if (!pending) playLines(stopVoice(), linesFor(text, speeches), emotion);
     }
     const origin = draft?.source || (card.name === "江灼" ? "青溪镇长街" : "屋檐");
     const cast = draft ? draft.cast.split(/[、，,]/) : card.name === "江灼" ? ["江灼", "苏砚"] : [card.name];
@@ -329,7 +344,7 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
         const modeForTurn = option ? "自动" : mode;
         if (!q || pending || syncing || ended || owner.current !== playtestPrefix()) return;
         const generation = stopVoice();
-        const wantsVoice = spoken && !!voice;
+        const wantsVoice = spoken && hasVoice;
         const decideExit = scene === 1 && place === "原场景" && /^(?:江灼[，, ]*)?你走吧[。！!]*$/.test(q) && modeForTurn !== "观察";
         const asksLocation = /^(?:这是哪里|这是哪儿|这里是哪里|我们在哪[里儿]|我在哪[里儿])[？?。！!]*$/.test(q);
         const refusedContact = place === "原场景" && turns.some(t => /别碰我|不要碰我|不许碰我/.test(t.reply)
@@ -353,12 +368,12 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
             try { if (getApiKeyIdentity() && owner.current === playtestPrefix()) localStorage.setItem(key, JSON.stringify(row)); }
             catch { setLogStatus("试玩记录保存失败，请检查浏览器存储空间。"); }
         }
-        function perform(text:string, emotion:string | null) {
-            if (!wantsVoice || !voice) return;
+        function perform(text:string, emotion:string | null, speeches?:Turn["speeches"]) {
+            if (!wantsVoice) return;
             const events: {state:string; at:number}[] = [];
-            void speak(generation, text, voice.voice_id, emotion, state => {
+            playLines(generation, linesFor(text, speeches), emotion, (state, voiceId) => {
                 events.push({state,at:Date.now()});
-                record({performance:{asset, voice_id:voice.voice_id, emotion, playback:state, events}});
+                record({performance:{asset, voice_id:voiceId, emotion, playback:state, events}});
             });
         }
         setError("");
@@ -493,8 +508,7 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
             record({...trace, status: "ok", reply, dialogue:speeches?.[0] ?? {speaker:card.name,text:reply}, speeches, narration:outcome || null,
                 scene:snapshot(place,left), ...(left ? {action:{actor:card.name,text:"离开长街"}} : {}),
                 state_delta:left ? {exit:card.name,next_scene:scout.data.creator_notes} : change ? {placement:change} : {}, changes: change ? [change] : [], positions: Object.fromEntries(nextPositions), model: result.model, usage: result.usage});
-            const spokenLine = speeches ? speeches.filter(entry => entry.speaker === card.name).map(entry => entry.text).join("\n") : reply;
-            if (spokenLine) perform(spokenLine,result.emotion);
+            perform(reply,result.emotion,speeches);
             setTurns(previous => [...previous, {question: q, speeches, picked: !!option, feeling: result.feeling, motivation: result.motivation, relationship: result.relationship, exploration: left ? undefined : result.exploration, storyObject: result.storyObject, choices: left ? undefined : choices, reply, emotion:result.emotion || undefined, narration:outcome, messages, lore, playerDelivery}]);
             if (!option) setQuestion("");
             if (!option) setDelivery(automaticDelivery);
@@ -685,9 +699,9 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
             </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {voice ? <div className="flex flex-wrap items-center gap-x-3 px-4 text-sm">
+        {hasVoice ? <div className="flex flex-wrap items-center gap-x-3 px-4 text-sm">
             <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={spoken} onChange={event=>{stopVoice();setSpoken(event.target.checked);}} />自动朗读角色对白</label>
-            <button type="button" className="flex min-h-11 items-center gap-1" disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(`你好，我是${voice.name}。`)}><Volume2 size={16} aria-hidden />试听音色</button>
+            {voice && <button type="button" className="flex min-h-11 items-center gap-1" disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(`你好，我是${voice.name}。`)}><Volume2 size={16} aria-hidden />试听音色</button>}
         </div> : <p className="text-sm text-text-secondary">{card.name}尚未绑定音色</p>}
         {voiceStatus && <p role="status">{voiceStatus}</p>}
         {clip && <audio ref={element} aria-label={`${card.name}对白`} className="w-full" controls src={clip.url} onPlaying={()=>clip.report("playing")} onEnded={()=>clip.report("completed")} onError={()=>clip.report("failed")} />}
@@ -720,7 +734,7 @@ function PlayerGame({identity,player,published}: {identity:string; player:string
                         active={i === turns.length - 1 && !ended} disabled={pending || syncing}
                         selected={turns[i+1]?.picked ? turns[i+1].question : undefined}
                         onChoose={label => void send(label)} /> : null}
-                    {reply && voice && <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center" title="播放对白" aria-label={`播放第${i+1}条对白`} disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(reply, emotion)}><Volume2 size={18} aria-hidden /></button>}
+                    {reply && linesFor(reply, turns[i].speeches).length > 0 && <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center" title="播放对白" aria-label={`播放第${i+1}条对白`} disabled={pending || voiceStatus === "正在合成对白…"} onClick={()=>playLine(reply, emotion, turns[i].speeches)}><Volume2 size={18} aria-hidden /></button>}
                     {debug && reply && (fromCard ? <small>开场身份设定</small> : <details><summary className="cursor-pointer text-sm text-text-secondary">GPT-6 Astra · 世界书命中 {lore?.matched ?? 0} 条，注入 {lore?.injected.length ?? 0} 条</summary>
                     {lore?.injected.map(entry => <p key={entry.id}>{entry.content}</p>)}
                     <pre className="whitespace-pre-wrap break-words">{JSON.stringify(messages, null, 2)}</pre>
