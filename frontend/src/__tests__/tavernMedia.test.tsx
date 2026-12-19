@@ -54,6 +54,7 @@ it("reviews an image-to-video request before submitting once without a storyboar
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
     expect(playgroundApi.generate).toHaveBeenCalledTimes(1);
     const request = vi.mocked(playgroundApi.generate).mock.calls[0][0];
+    expect(request).toHaveProperty('source', 'tavern');
     expect(request).toMatchObject({mode:"i2v",input_media:["/shop.png"],prompt:"镜头轻推\n机位：过肩\n@ref1 粮铺",parameters:{resolution:"1080p",aspect_ratio:"16:9",duration:5}});
     expect(request).not.toHaveProperty("frame_id");
     view.unmount();

@@ -3207,6 +3207,7 @@ export const crudApi = {
 // ─── Playground API ─────────────────────────────────────────────────────────
 
 export interface PlaygroundGenerateRequest {
+  source?: 'workbench' | 'tavern';
   media_names?: Record<string, string>;
   mode: string;
   model_id: string;

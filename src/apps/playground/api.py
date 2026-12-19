@@ -179,7 +179,7 @@ def list_history(
     """Return paginated generation history, newest first."""
     return [
         _public_generation(item, identity)
-        for item in _storage_for(identity).list_history(limit=limit, offset=offset, session_id=session_id)
+        for item in _storage_for(identity).list_history(limit=limit, offset=offset, session_id=session_id, source='workbench')
     ]
 
 

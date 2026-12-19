@@ -16,7 +16,10 @@ vi.mock("@/lib/api", () => ({getApiKeyIdentity: () => "tester",api: {
     getSeriesEpisodes: async () => [{id:"part",title:"未命名剧本",originalText:"沈知晚：请进。\n顾清棠：钥匙呢？",characters:[{name:"沈知晚"}]}],
     getProjects: async () => [{id:"fog",title:"雾港夜航"},{id:"part",title:"已有分集",series_id:"series"}],
     getProject: async () => ({id:"fog",title:"雾港夜航",scenes:[{id:"pier",name:"码头",description:"分镜描述：大雾。\n沈知晚：你好。"}],originalText:"沈知晚：请进。",characters:[{name:"沈知晚"}]}),
-    getAssetReferenceIndex: async () => ({assets:[]}),
+    getAssetReferenceIndex: async (project:string) => ({assets:project === 'fog' ? ['a','b'].map(id => ({
+        asset_id:id, asset_type:'character', name:'沈知晚', source_scope:'episode', source_container_id:project,
+        description:`性格：${id}`,
+    })) : []}),
 }}));
 
 it("generates and saves a multi-speaker episode without randomUUID", async () => {
@@ -41,6 +44,27 @@ it("lists a standalone project without duplicating a series episode",async()=>{
     render(<InteractiveStory/>);
     expect((await screen.findAllByText("雾港夜航"))[0].closest("a")?.getAttribute("href")).toContain("project%3Afog");
     expect(screen.queryByText("已有分集")).toBeNull();
+    expect(screen.queryByText("武林传")).toBeNull();
+});
+
+it('binds only the selected namesake and clears the binding for script text', async()=>{
+    history.replaceState(null,'','/tavern?storySeries=project%3Afog&storyEpisode=fog');
+    const save = vi.fn();
+    render(<AuthorOpening openings={[]} onSave={save}/>);
+    await screen.findByRole('option',{name:'沈知晚 · 角色 2'});
+    const select = screen.getByLabelText('主要对话对象');
+    expect(select).toHaveValue('沈知晚');
+    const binding = JSON.stringify(['fog','episode','b','fog']);
+    fireEvent.change(select,{target:{value:binding}});
+    fireEvent.click(screen.getByText('仅提取原文'));
+    fireEvent.click(screen.getByText('保存并试玩'));
+    expect(save.mock.calls[0][0]).toMatchObject({leadAsset:binding,confirmedLeadAsset:binding,leadPersona:'性格：b'});
+    fireEvent.change(select,{target:{value:'沈知晚'}});
+    fireEvent.click(screen.getByText('仅提取原文'));
+    fireEvent.click(screen.getByText('保存并试玩'));
+    expect(save.mock.calls[1][0].confirmedLeadAsset).toBeUndefined();
+    expect(save.mock.calls[1][0].leadAsset).toBeUndefined();
+    expect(save.mock.calls[1][0].leadPersona).toBeUndefined();
 });
 
 it("imports the standalone text and produces an editable greeting without sample dialogue",async()=>{

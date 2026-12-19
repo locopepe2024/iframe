@@ -1244,6 +1244,7 @@ def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_con
     if not response.choices or not response.choices[0].message.content:
         raise HTTPException(502, "云模型返回空回复")
     return {"reply": response.choices[0].message.content.strip(), "model": response.model,
+            "finish_reason": getattr(response.choices[0], "finish_reason", None),
             "usage": response.usage.model_dump() if response.usage else None}
 
 

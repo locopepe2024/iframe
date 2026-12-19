@@ -1,16 +1,60 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from src.apps import platform_reference_catalog as catalog
 
 
-def test_regular_account_can_submit_but_candidate_is_private(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True)
+def projects(monkeypatch):
+    scripts = {episode: SimpleNamespace(id=episode, owner_profile_id='author', series_id='fog',
+               characters=[SimpleNamespace(id='captain', name='船员')], props=[SimpleNamespace(id='key')])
+               for episode in ('pier', 'one', 'two')}
+    series = SimpleNamespace(id='fog', characters=[SimpleNamespace(id='sailor', name='船员')])
+    monkeypatch.setattr(catalog, '_worldbook_project', lambda episode: (scripts.get(episode), series))
+    return scripts
+
+
+def test_recheck_project_membership_at_review(tmp_path, projects):
+    path = tmp_path / 'manifest.json'
+
+    def submit(binding, owner='author'):
+        return catalog.submit_worldbook_candidate(creator_profile_id=owner, series_id='series:fog',
+            episode_id='pier', title='雾港夜航', rights_confirmed=True, path=path,
+            snapshot={'episodeId':'pier', 'name':'船员', 'leadAsset':json.dumps(binding), 'confirmedLeadAsset':json.dumps(binding)})
+
+    lead = ['pier', 'episode', 'captain', 'pier']
+    for invalid in (['one', 'episode', 'captain', 'one'], ['pier', 'episode', 'key', 'pier'],
+                    ['pier', 'episode', 'captain', 'two'], ['pier', 'global', 'captain', None]):
+        with pytest.raises(ValueError, match='主角色'):
+            submit(invalid)
+    with pytest.raises(ValueError, match='主角色'):
+        submit(lead, 'other')
+    item = submit(lead)
+    projects['pier'].characters.clear()
+    with pytest.raises(ValueError, match='主角色'):
+        submit(lead)
+    with pytest.raises(ValueError, match='主角色'):
+        catalog.promote_resource(item['platform_resource_id'], 'reviewer', item['provenance']['content_sha256'], path)
+    assert not catalog.list_resources(path=path)['resources']
+    assert submit(['pier', 'series', 'sailor', 'fog'])['status'] == 'candidate'
+
+
+@pytest.mark.parametrize('asset', [None, ' ', '[]', '["pier","episode","captain","pier"]', '["pier","project","",null]'])
+def test_reject_unbound_lead(tmp_path, asset):
+    with pytest.raises(ValueError, match='主角色'):
+        catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='series:fog', episode_id='pier',
+            title='码头', snapshot={'episodeId':'pier', 'leadAsset':asset}, rights_confirmed=True, path=tmp_path/'manifest.json')
+
+
+def test_regular_account_can_submit_but_candidate_is_private(tmp_path, monkeypatch, projects):
+    projects["pier"].owner_profile_id = "player"
     monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: False)
     path = tmp_path / 'manifest.json'
     candidate = catalog.submit_worldbook_candidate(
-        creator_profile_id='player', series_id='fog', episode_id='pier', title='码头',
-        snapshot={'episodeId': 'pier'}, rights_confirmed=True, path=path,
+        creator_profile_id='player', series_id='series:fog', episode_id='pier', title='码头',
+        snapshot={'episodeId': 'pier', 'name':'船员', 'confirmedLeadAsset':'["pier","episode","captain","pier"]', 'leadAsset':'["pier","episode","captain","pier"]'}, rights_confirmed=True, path=path,
     )
     assert candidate['status'] == 'candidate'
     assert not catalog.list_resources(path=path)['resources']
@@ -23,8 +67,8 @@ def test_incremental_release(tmp_path, monkeypatch):
 
     def submit(episode, secret, owner="author"):
         return catalog.submit_worldbook_candidate(
-            creator_profile_id=owner, series_id="fog", episode_id=episode, title="雾港夜航",
-            snapshot={"episodeId": episode, "facts": [secret]}, rights_confirmed=True, path=path,
+            creator_profile_id=owner, series_id="series:fog", episode_id=episode, title="雾港夜航",
+            snapshot={"episodeId": episode, "name":"船员", "facts": [secret], 'confirmedLeadAsset':json.dumps([episode,'episode','captain',episode]), 'leadAsset':json.dumps([episode,'episode','captain',episode])}, rights_confirmed=True, path=path,
         )
 
     def approve(item):
@@ -75,8 +119,8 @@ def test_author_and_player_restore_separately(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, 'published_opening', lambda episode, pinned: original(episode, pinned, path))
     monkeypatch.setattr(catalog, 'publisher_is_authorized', lambda owner: owner == 'author')
     def release(text):
-        item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='fog', episode_id='pier',
-            title='码头', snapshot={'episodeId':'pier', 'name':'船员', 'player':'访客', 'greeting':text, 'leadVoice':'voice-old' if text == '你好' else 'voice-new',
+        item = catalog.submit_worldbook_candidate(creator_profile_id='author', series_id='series:fog', episode_id='pier',
+            title='码头', snapshot={'episodeId':'pier', 'confirmedLeadAsset':'["pier","episode","captain","pier"]', 'leadAsset':'["pier","episode","captain","pier"]', 'name':'船员', 'player':'访客', 'greeting':text, 'leadVoice':'voice-old' if text == '你好' else 'voice-new',
             'npcs':[
                 {'id':'keeper', 'name':'掌柜', 'present':text == '你好', 'location':'粮铺', 'voiceId':'' if text == '你好' else 'keeper-new',
                  'goal':'核对账目', 'publicGoal':True, 'knowledge':'秘密账簿'},

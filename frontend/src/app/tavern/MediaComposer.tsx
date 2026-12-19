@@ -180,13 +180,13 @@ export function MediaComposer({prompt, video, initial, onResult, dialog, selecti
             return;
         }
         try {
-            const result = await playgroundApi.generate(request);
+            const result = await playgroundApi.generate({...request, source: 'tavern'});
             onResult(result);
             dialog.current?.close();
         } catch (failure) {
             const status = (failure as {response?: {status?: number}})?.response?.status;
             const uncertain = !status || status >= 500;
-            setError(uncertain ? "提交结果未知，请先核对工作台记录。" : "提交失败，请核对模型与参考素材。");
+            setError(uncertain ? "暂时无法确认是否提交成功，请勿重复生成。" : "提交失败，请核对模型与参考素材。");
             if (uncertain) { setBusy(false); return; }
         } finally {
             setReview("");

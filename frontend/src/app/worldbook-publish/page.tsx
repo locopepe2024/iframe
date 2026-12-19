@@ -4,6 +4,14 @@ import { useEffect, useState } from "react";
 import { API_URL, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
 import type { Opening } from "../tavern/AuthorOpening";
 
+function hasLead(row: Opening) {
+    if (!row.leadAsset || row.confirmedLeadAsset !== row.leadAsset) return false;
+    try {
+        const binding = JSON.parse(row.leadAsset || "null");
+        return Array.isArray(binding) && binding.length === 4 && binding.slice(0,3).every(value => typeof value === "string" && value.trim()) && (binding[3] === null || typeof binding[3] === "string");
+    } catch { return false; }
+}
+
 export default function WorldBookPublish() {
     const [rows, setRows] = useState<Opening[]>([]);
     const [selected, setSelected] = useState<Record<string, string>>({});
@@ -36,7 +44,7 @@ export default function WorldBookPublish() {
         try {
             for (const row of rows) {
                 const { episodeId, id } = row;
-                if (!episodeId || !id || selected[episodeId] !== id) continue;
+                if (!hasLead(row) || !episodeId || !id || selected[episodeId] !== id) continue;
                 if (owner !== getApiKeyIdentity()) break;
                 try {
                     const response = await authenticatedFetch(`${API_URL}/platform-reference-library/candidates`, {
@@ -63,7 +71,8 @@ export default function WorldBookPublish() {
         <p role="status">{status}</p>
         {rows.length > 0 && <fieldset disabled={busy} className="space-y-4">
         {rows.map(row => <section key={row.id} className="rounded-lg border border-glass-border p-4">
-            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={selected[row.episodeId!] === row.id} onChange={event => {
+            {!hasLead(row) && <p>请在世界书设计中绑定主角色资产并重新保存。</p>}
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={!hasLead(row)} checked={selected[row.episodeId!] === row.id} onChange={event => {
                 setSelected({...selected, [row.episodeId!]:event.target.checked ? row.id! : ""});
                 setConfirmed(false);
             }}/>选择版本 · {row.source}</label>
