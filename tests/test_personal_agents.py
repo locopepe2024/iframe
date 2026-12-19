@@ -1,0 +1,69 @@
+import sqlite3
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from src.apps import personal_agents
+
+
+def test_instance_memory_lifecycle(tmp_path):
+    @contextmanager
+    def database():
+        db = sqlite3.connect(tmp_path / 'agents.sqlite')
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    with database() as db:
+        db.execute('CREATE TABLE agent_memory_settings(owner TEXT, enabled INTEGER)')
+        db.execute('CREATE TABLE agent_memories(owner TEXT, content TEXT, updated_at REAL)')
+        db.execute("INSERT INTO agent_memory_settings VALUES ('first',1)")
+        db.execute("INSERT INTO agent_memories VALUES ('first','工作台偏好',1)")
+        assert personal_agents.recall(db, 'first', 'default') == ['工作台偏好']
+    app = FastAPI()
+    app.include_router(personal_agents.routes(database))
+    identity = SimpleNamespace(owner_profile_id='first')
+    app.dependency_overrides[personal_agents.require_user_context] = lambda: identity
+    client = TestClient(app)
+    assert client.get('/instances').json() == [{'id': 'default', 'name': '创作助理', 'enabled': True}]
+    first, second = ['/instances/' + client.post('/instances', json={'name': '林笺'}).json()['id'] for index in range(2)]
+    assert first != second
+    snapshot = {'profile': {'name': '林笺', 'voice': 'voice-one'}, 'turns': [
+        {'question': '放学去哪？', 'reply': '面馆', 'emotion': '开心'}], 'revision': 0}
+    assert client.put(first + '/companion', json=snapshot).json() == {'revision': 1}
+    assert client.put(first + '/companion', json=snapshot).status_code == 409
+    restored = client.get(first + '/companion').json()
+    assert restored['profile']['voice'] == 'voice-one'
+    assert restored['turns'] == snapshot['turns']
+    assert client.get(second + '/companion').json()['turns'] == []
+    item = client.post(first + '/memories', json={'content': '学校对面的面馆'}).json()
+    assert client.get(first + '/recall').json() == []
+    for path in (first, second):
+        assert client.put(path + '/memory-settings?enabled=true').is_success
+    assert client.get(first + '/recall').json() == ['学校对面的面馆']
+    assert client.get(second + '/recall').json() == []
+    memory = first + '/memories/' + item['id']
+    grant = memory + '/grants/' + second.split('/')[-1] + '?revision=1&allow='
+    assert client.put(grant + 'true').is_success
+    assert client.get(second + '/recall').json() == ['学校对面的面馆']
+    assert client.get(second + '/memories').json() == []
+    assert client.put(grant + 'false').is_success
+    assert client.get(second + '/recall').json() == []
+    assert client.put(grant + 'true').is_success
+    assert client.put(memory, json={'content': '新地点', 'revision': 1}).is_success
+    assert client.put(grant + 'true').status_code == 409
+    assert client.get(second + '/recall').json() == []
+    identity.owner_profile_id = 'other'
+    assert client.get(first + '/companion').status_code == 404
+    assert client.put(first + '/companion', json=snapshot).status_code == 404
+    assert client.get(first + '/recall').status_code == 404
+    assert client.delete(memory).status_code == 404
+    identity.owner_profile_id = 'first'
+    assert client.get(first + '/recall').json() == ['新地点']
+    assert client.delete(memory).is_success
+    assert client.get(first + '/memories').json() == []

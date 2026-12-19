@@ -24,6 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Qu
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, Field, ValidationError
 
+from . import personal_agents
 from .identity import UserContext, require_user_context
 from .user_config import get_user_config_store
 from .agent_skills import router as skills_router, creative_guidance, catalog as skill_catalog
@@ -85,6 +86,9 @@ def database():
         db.commit()
     finally:
         db.close()
+
+
+router.include_router(personal_agents.routes(database))
 
 
 def read_session(db, owner, sid):
@@ -1887,7 +1891,7 @@ def send(sid: str, body: MessageCreate, ctx: UserContext = Depends(require_user_
         if session["model"] != "minimax-h3-ir":
             with database() as db:
                 if memory_enabled(db, owner):
-                    rows = db.execute("SELECT content FROM agent_memories WHERE owner=? ORDER BY updated_at DESC LIMIT 30", (owner,)).fetchall()
+                    rows = [(content,) for content in personal_agents.recall(db, owner, 'default')]
                     recalled_facts = agent_facts.recall_for_chat(
                         db, owner, sid, body.content,
                         recent_message_ids={message.get("id") for message in previous_messages},
