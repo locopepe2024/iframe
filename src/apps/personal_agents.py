@@ -1,4 +1,6 @@
+import unicodedata
 import json
+import re
 from contextlib import contextmanager
 from uuid import uuid4
 
@@ -6,6 +8,20 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .identity import UserContext, require_user_context
+
+
+MEMORY_RULES = (("preference", r"(?:我喜欢|我爱|我最喜欢)([^。！？\n]{1,80})"), ("profile", r"(?:我叫|我的名字是)([^。！？\n]{1,40})"), ("date", r"(?:我的生日是|生日是)([^。！？\n]{1,40})"))
+
+
+def _memory_key(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    return re.sub(r"\s+", "", normalized).rstrip("。！？.!?；;，,")
+
+
+def _duplicate_memory(rows, content: str, quote: str = "", exclude_id: str = "") -> bool:
+    keys = {_memory_key(value) for value in (content, quote) if value.strip()}
+    return any(row["id"] != exclude_id and keys.intersection(
+        {_memory_key(row["content"]), _memory_key(row["source_quote"])}) for row in rows)
 
 
 def initialize(db):
@@ -19,10 +35,23 @@ def initialize(db):
         owner TEXT NOT NULL, agent TEXT NOT NULL, id TEXT NOT NULL,
         content TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY(owner, agent, id))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS personal_memory_sources (
+        owner TEXT NOT NULL, agent TEXT NOT NULL, memory TEXT NOT NULL,
+        message TEXT NOT NULL, quote TEXT NOT NULL, category TEXT NOT NULL,
+        PRIMARY KEY(owner,agent,memory))''')
     db.execute('''CREATE TABLE IF NOT EXISTS personal_memory_grants (
         owner TEXT NOT NULL, agent TEXT NOT NULL, memory TEXT NOT NULL,
         target TEXT NOT NULL, revision INTEGER NOT NULL,
         PRIMARY KEY(owner, agent, memory, target))''')
+
+
+    db.execute('''CREATE TEMP VIEW IF NOT EXISTS scoped_agent_memory AS
+        SELECT owner, 'default' AS reader, content, updated_at AS recency FROM agent_memories
+        UNION ALL SELECT owner, agent, content, rowid FROM personal_memories
+        UNION ALL SELECT mem.owner, grants.target, mem.content, mem.rowid
+        FROM personal_memories mem JOIN personal_memory_grants grants
+        ON grants.owner=mem.owner AND grants.agent=mem.agent AND grants.memory=mem.id
+        AND grants.revision=mem.revision WHERE grants.target != 'default' ''')
 
 
 def instance(db, owner, agent):
@@ -45,18 +74,22 @@ def create_instance(db, owner, name):
     return instance(db, owner, agent)
 
 
-def recall(db, owner, agent):
+def recall(db, owner, agent, question=''):
     if not instance(db, owner, agent)['enabled']:
         return []
-    if agent == 'default':
-        return [row[0] for row in db.execute(
-            'SELECT content FROM agent_memories WHERE owner=? ORDER BY updated_at DESC LIMIT 30', (owner,))]
-    return [row[0] for row in db.execute('''SELECT content FROM personal_memories AS mem
-        WHERE mem.owner=? AND (mem.agent=? OR EXISTS (
-            SELECT 1 FROM personal_memory_grants AS grant_row
-            WHERE grant_row.owner=mem.owner AND grant_row.agent=mem.agent
-            AND grant_row.memory=mem.id AND grant_row.revision=mem.revision AND grant_row.target=?))
-        ORDER BY mem.rowid DESC LIMIT 30''', (owner, agent, agent))]
+    initialize(db)
+    rows = db.execute('''SELECT content FROM scoped_agent_memory
+        WHERE owner=? AND reader=? ORDER BY recency DESC''', (owner, agent)).fetchall()
+    if question:
+        from .agent_facts import _recall_terms
+        terms = _recall_terms(question[:500])
+        if terms:
+            rows.sort(key=lambda row: len(terms & _recall_terms(row[0])), reverse=True)
+    return [row[0] for row in rows[:30]]
+
+
+class RecallQuery(BaseModel):
+    question: str = Field(max_length=4000)
 
 
 def change_grant(db, owner, agent, memory, target, revision, allow):
@@ -104,6 +137,50 @@ class MemoryText(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
 
 
+class ConfirmMemory(MemoryText):
+    source_session_id: str = ''
+    source_message_id: str = ''
+    source_quote: str = ''
+    category: str = ''
+
+
+class MemorySwitch(BaseModel):
+    enabled: bool
+
+
+def saved_rows(db, owner, agent):
+    return [dict(row) for row in db.execute('''SELECT mem.id,mem.content,mem.revision,
+        COALESCE(src.quote,'') AS source_quote,src.message AS source_message_id,src.category
+        FROM personal_memories mem LEFT JOIN personal_memory_sources src
+        ON src.owner=mem.owner AND src.agent=mem.agent AND src.memory=mem.id
+        WHERE mem.owner=? AND mem.agent=? ORDER BY mem.rowid DESC''', (owner, agent))]
+
+
+def proposals(db, owner, agent):
+    row = db.execute('SELECT turns FROM companion_sessions WHERE owner=? AND agent=?', (owner, agent)).fetchone()
+    if not row:
+        return []
+    saved = saved_rows(db, owner, agent)
+    turns = json.loads(row[0])
+    items = []
+    for index in reversed(range(len(turns))):
+        text = turns[index]['question']
+        for category, pattern in MEMORY_RULES:
+            match = re.search(pattern, text)
+            if not match:
+                continue
+            quote = match.group(0).strip()[:300]
+            if not quote or _duplicate_memory(saved, quote, quote):
+                continue
+            if any(_memory_key(item['content']) == _memory_key(quote) for item in items):
+                continue
+            items.append(dict(content=quote, category=category, source_session_id=agent,
+                              source_message_id=str(index), source_quote=quote))
+            if len(items) == 3:
+                return items
+    return items
+
+
 class MemoryRevision(MemoryText):
     revision: int = Field(ge=1)
 
@@ -136,6 +213,20 @@ def routes(database):
         with connection(owner) as db:
             return create_instance(db, owner, body.name)
 
+    @router.get('/{agent}/memory-settings')
+    def read_settings(agent: str, owner=Depends(account)):
+        with connection(owner, agent) as db:
+            return instance(db, owner, agent)
+
+    @router.patch('/{agent}/memory-settings')
+    def patch_settings(agent: str, body: MemorySwitch, owner=Depends(account)):
+        return settings(body.enabled, agent, owner)
+
+    @router.post('/{agent}/memories/extract')
+    def extract(agent: str, owner=Depends(account)):
+        with connection(owner, agent) as db:
+            return {'candidates': proposals(db, owner, agent)}
+
     @router.put('/{agent}/memory-settings')
     def settings(enabled: bool, agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
@@ -145,8 +236,12 @@ def routes(database):
     @router.get('/{agent}/memories')
     def memories(agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
-            return [dict(row) for row in db.execute('''SELECT id,content,revision FROM personal_memories
-                WHERE owner=? AND agent=? ORDER BY rowid DESC''', (owner, agent))]
+            return saved_rows(db, owner, agent)
+
+    @router.post('/{agent}/recall')
+    def related(agent: str, body: RecallQuery, owner=Depends(account)):
+        with connection(owner, agent) as db:
+            return recall(db, owner, agent, body.question)
 
     @router.get('/{agent}/recall')
     def context(agent: str, owner=Depends(account)):
@@ -154,22 +249,35 @@ def routes(database):
             return recall(db, owner, agent)
 
     @router.post('/{agent}/memories')
-    def remember(body: MemoryText, agent: str, owner=Depends(account)):
+    def remember(body: ConfirmMemory, agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
             content = body.content.strip()
             if not content:
                 raise HTTPException(422, '请输入记忆内容')
             memory = uuid4().hex
+            db.execute('BEGIN IMMEDIATE')
+            saved = saved_rows(db, owner, agent)
+            if len(saved) >= 100 or _duplicate_memory(saved, content, body.source_quote):
+                raise HTTPException(409, '记忆重复或已达上限')
+            if body.source_quote or body.source_session_id or body.source_message_id or body.category:
+                if body.model_dump() not in proposals(db, owner, agent):
+                    raise HTTPException(422, '请重新提取记忆并核对来源')
+                db.execute('INSERT INTO personal_memory_sources VALUES (?,?,?,?,?,?)',
+                           (owner, agent, memory, body.source_message_id, body.source_quote, body.category))
             db.execute('INSERT INTO personal_memories(owner,agent,id,content) VALUES (?,?,?,?)',
                        (owner, agent, memory, content))
             return {'id': memory, 'content': content, 'revision': 1}
 
+    @router.patch('/{agent}/memories/{memory}')
     @router.put('/{agent}/memories/{memory}')
     def revise(memory: str, body: MemoryRevision, agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
             content = body.content.strip()
             if not content:
                 raise HTTPException(422, '请输入记忆内容')
+            db.execute('BEGIN IMMEDIATE')
+            if _duplicate_memory(saved_rows(db, owner, agent), content, exclude_id=memory):
+                raise HTTPException(409, '记忆重复')
             result = db.execute('''UPDATE personal_memories SET content=?, revision=revision+1
                 WHERE owner=? AND agent=? AND id=? AND revision=?''', (content, owner, agent, memory, body.revision))
             if not result.rowcount:
@@ -180,6 +288,7 @@ def routes(database):
     def forget(memory: str, agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
             args = (owner, agent, memory)
+            db.execute('DELETE FROM personal_memory_sources WHERE owner=? AND agent=? AND memory=?', args)
             db.execute('DELETE FROM personal_memory_grants WHERE owner=? AND agent=? AND memory=?', args)
             db.execute('DELETE FROM personal_memories WHERE owner=? AND agent=? AND id=?', args)
             return {'deleted': True}

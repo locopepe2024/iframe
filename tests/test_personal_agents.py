@@ -58,6 +58,16 @@ def test_instance_memory_lifecycle(tmp_path):
     assert client.put(memory, json={'content': '新地点', 'revision': 1}).is_success
     assert client.put(grant + 'true').status_code == 409
     assert client.get(second + '/recall').json() == []
+    snapshot.update(revision=1, turns=[{'question':'我喜欢喝绿茶。','reply':'我喜欢咖啡。','emotion':'平静'}])
+    assert client.put(first + '/companion', json=snapshot).is_success
+    proposed = client.post(first + '/memories/extract').json()['candidates']
+    assert len(proposed) == 1 and '绿茶' in proposed[0]['source_quote']
+    assert client.post(second + '/memories', json=proposed[0]).status_code == 422
+    assert client.post(first + '/memories', json=proposed[0]).is_success
+    assert client.post(first + '/memories', json=proposed[0]).status_code == 409
+    entry = client.get(first + '/memories').json()[0]
+    assert entry['source_quote'] == proposed[0]['source_quote']
+    assert client.delete(first + '/memories/' + entry['id']).is_success
     identity.owner_profile_id = 'other'
     assert client.get(first + '/companion').status_code == 404
     assert client.put(first + '/companion', json=snapshot).status_code == 404
@@ -67,3 +77,14 @@ def test_instance_memory_lifecycle(tmp_path):
     assert client.get(first + '/recall').json() == ['新地点']
     assert client.delete(memory).is_success
     assert client.get(first + '/memories').json() == []
+
+    for index in range(31):
+        assert client.post(first + '/memories', json={'content': f'写作偏好第{index}条'}).is_success
+    assert client.post(first + '/memories', json={'content': '牛肉面馆就在学校对面'}).is_success
+    for index in range(31):
+        assert client.post(first + '/memories', json={'content': f'绘画风格第{index}条'}).is_success
+    query = {'question': '那家面馆在哪儿？'}
+    assert client.post(first + '/recall', json=query).json()[0] == '牛肉面馆就在学校对面'
+    assert client.post(second + '/recall', json=query).json() == []
+    assert client.patch(first + '/memory-settings', json={'enabled': False}).is_success
+    assert client.post(first + '/recall', json=query).json() == []
