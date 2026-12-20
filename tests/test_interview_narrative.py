@@ -91,6 +91,28 @@ def test_current_event_changes_close_competition_without_mutating_history():
     assert state.last_behavior is None
 
 
+def test_paused_interests_restore_only_on_user_resume_after_save():
+    from src.apps.personal_agents import NarrativeSnapshot
+    state, _ = step(Narrative(), '信', operation='offer', target='邮票')
+    state, _ = step(state, '旅行', operation='keep')
+    assert not state.pending and state.parked[0].focus.target == '邮票'
+    saved = NarrativeSnapshot.model_validate(asdict(state)).model_dump_json()
+    state = Narrative(**dict(NarrativeSnapshot.model_validate_json(saved)))
+    state, decision = step(state, '信', operation='release')
+    assert not decision.focus and state.parked
+    state, decision = step(state, '信', transition='resume', operation='release', interests={'邮票': 'active'})
+    assert decision.focus.target == '邮票' and not state.parked
+
+
+def test_refusal_survives_switch_and_reoffer():
+    cue = dict(stimulus='讲述', target='寄信人', goal='确认身份', motive='fact', salience=5)
+    state, _ = step(Narrative(), '信', operation='offer', candidates=[cue])
+    state, _ = step(state, '旅行', operation='keep', interests={'寄信人': 'refused'})
+    state, decision = step(state, '信', transition='resume', operation='offer', candidates=[cue])
+    assert not state.pending and not state.parked and not decision.focus
+    assert state.refused == {'信': ['寄信人']}
+
+
 def test_competing_cues_respect_quiet_and_user_priority():
     from src.apps.decision_engine import select_cue
     text = '我攥着纽扣，哭了，还记得月牙划痕。'
