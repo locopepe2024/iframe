@@ -4,10 +4,30 @@ import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { agentRequest } from '@/lib/api';
 
-type Memory = { id: string; content: string; source_quote: string };
+type Memory = { id: string; content: string; source_quote: string; revision?: number };
 type Candidate = { content: string; category: string; source_session_id: string; source_message_id: string; source_quote: string };
 
-export default function MemorySettingsDialog({ onClose }: { onClose: () => void }) {
+type Scope = {id:string; name:string; enabled:boolean};
+export default function MemorySettingsDialog({onClose,initialAgent}: {onClose:()=>void;initialAgent?:Scope}) {
+  const [agents,setAgents] = useState<Scope[]>([]);
+  const [selected,setSelected] = useState(initialAgent?.id ?? 'default');
+  useEffect(()=>{
+    let active = true;
+    agentRequest<Scope[]>('/instances').then(list=>{if(active && Array.isArray(list)) setAgents(list);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[]);
+  const options = agents.length ? agents : initialAgent ? [initialAgent] : [];
+  return <MemoryPanel key={selected} scope={selected} onClose={onClose} selector={options.length>1 && <label className="mt-3 flex items-center justify-between gap-2 text-sm">记忆归属
+    <select className="min-h-11 max-w-[70%] rounded-lg border border-glass-border bg-elevated px-2" value={selected} onChange={event=>setSelected(event.target.value)}>
+      {options.map((agent,index)=><option key={agent.id} value={agent.id}>{agent.name}{agent.id==='default'?'（工作台）':' · '+index}</option>)}
+    </select></label>}/>;
+}
+
+function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;selector:React.ReactNode}) {
+  const personal = scope!=='default';
+  const prefix = personal ? '/instances/'+encodeURIComponent(scope) : '';
+  const [note,setNote] = useState('');
+  const list = async () => personal ? {memories:await agentRequest<Memory[]>(prefix+'/memories')} : agentRequest<{ memories: Memory[] }>('/memories');
   const t = useTranslations('playground.sessions');
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
@@ -17,14 +37,14 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
   const loadErrorLabel = t('memoryLoadFailed');
 
   const refreshMemories = async () => {
-    const result = await agentRequest<{ memories: Memory[] }>('/memories');
+    const result = await list();
     setMemories(result.memories);
   };
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      agentRequest<{ enabled: boolean }>('/memory-settings'),
-      agentRequest<{ memories: Memory[] }>('/memories'),
+      agentRequest<{ enabled: boolean }>(prefix+'/memory-settings'),
+      list(),
     ]).then(([settings, result]) => {
       if (!cancelled) { setEnabled(settings.enabled); setMemories(result.memories); }
     }).catch(() => { if (!cancelled) setError(loadErrorLabel); });
@@ -34,7 +54,7 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
     if (enabled === null || busy) return;
     setBusy(true); setError('');
     try {
-      const result = await agentRequest<{ enabled: boolean }>('/memory-settings', 'PATCH', { enabled: !enabled });
+      const result = await agentRequest<{ enabled: boolean }>(prefix+'/memory-settings', 'PATCH', { enabled: !enabled });
       setEnabled(result.enabled);
     } catch { setError(t('memorySaveFailed')); }
     finally { setBusy(false); }
@@ -42,7 +62,7 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
   const extract = async () => {
     setBusy(true); setError('');
     try {
-      const result = await agentRequest<{ candidates: Candidate[] }>('/memories/extract', 'POST');
+      const result = await agentRequest<{ candidates: Candidate[] }>(prefix+'/memories/extract', 'POST');
       setCandidates(result.candidates);
     } catch { setError(t('memoryActionFailed')); }
     finally { setBusy(false); }
@@ -50,7 +70,7 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
   const save = async (candidate: Candidate) => {
     setBusy(true); setError('');
     try {
-      await agentRequest('/memories', 'POST', candidate);
+      await agentRequest(prefix+'/memories', 'POST', candidate);
       setCandidates(current => current.filter(item => item !== candidate));
       await refreshMemories();
     } catch { setError(t('memoryActionFailed')); }
@@ -59,13 +79,13 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
   const edit = async (memory: Memory, content: string) => {
     if (!content.trim() || content === memory.content) return;
     setBusy(true); setError('');
-    try { await agentRequest(`/memories/${memory.id}`, 'PATCH', { content: content.trim() }); await refreshMemories(); }
+    try { await agentRequest(prefix+'/memories/'+memory.id, 'PATCH', { content: content.trim(), revision:memory.revision }); await refreshMemories(); }
     catch { setError(t('memoryActionFailed')); }
     finally { setBusy(false); }
   };
   const remove = async (id: string) => {
     setBusy(true); setError('');
-    try { await agentRequest(`/memories/${id}`, 'DELETE'); await refreshMemories(); }
+    try { await agentRequest(prefix+'/memories/'+id, 'DELETE'); await refreshMemories(); }
     catch { setError(t('memoryActionFailed')); }
     finally { setBusy(false); }
   };
@@ -76,7 +96,14 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
         <h2 className="text-sm font-semibold text-foreground">{t('memorySettings')}</h2>
         <button type="button" onClick={onClose} className="text-xs text-text-muted hover:text-foreground">{t('close')}</button>
       </div>
-      <p className="mt-2 text-xs leading-5 text-text-muted">{t('memorySettingsDescription')}</p>
+      {selector}
+      <p className="mt-2 text-xs leading-5 text-text-muted">{personal?'仅管理这位助理的记忆。关闭后保留已保存内容，近期对话仍会使用。':t('memorySettingsDescription')}</p>
+      {personal && <form className="mt-3 flex gap-2" onSubmit={async event=>{
+        event.preventDefault(); if (busy || !note.trim()) return;
+        setBusy(true);setError('');
+        try {await agentRequest(prefix+'/memories','POST',{content:note.trim()});setNote('');await refreshMemories();}
+        catch {setError(t('memorySaveFailed'));} finally {setBusy(false);}
+      }}><input className="min-h-11 min-w-0 flex-1 rounded-lg border border-glass-border bg-transparent px-2" aria-label="新记忆" placeholder="希望助理记住什么？" maxLength={2000} value={note} disabled={busy} onChange={event=>setNote(event.target.value)}/><button disabled={busy || !note.trim()}>保存记忆</button></form>}
       {error && <p role="alert" className="mt-2 text-xs text-status-failed-fg">{error}</p>}
       <label className="mt-3 flex min-h-11 items-center justify-between gap-3 rounded-lg px-2 hover:bg-hover-bg">
         <span className="text-xs text-foreground">{t('memoryEnable')}</span>
@@ -91,7 +118,8 @@ export default function MemorySettingsDialog({ onClose }: { onClose: () => void 
           <p>{candidate.content}</p><p className="mt-1 text-text-muted">{t('memorySource')}{candidate.source_quote}</p>
           <button type="button" disabled={busy} onClick={() => { void save(candidate); }} className="mt-2 min-h-8 rounded-md bg-primary/15 px-2 text-primary disabled:opacity-50">{t('confirmMemory')}</button>
         </div>)}
-        {memories.map(memory => <div key={memory.id} className="mb-2 flex items-center gap-2 rounded-lg bg-surface-inset p-2 text-xs">
+        {memories.map(memory => <div key={memory.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-inset p-2 text-xs">
+          {memory.source_quote && <p className="w-full break-words text-text-muted">{t('memorySource')}{memory.source_quote}</p>}
           <input aria-label={t('editMemory')} defaultValue={memory.content} key={`${memory.id}:${memory.content}`} onBlur={event => { void edit(memory, event.target.value); }} className="min-w-0 flex-1 bg-transparent text-foreground outline-none focus:ring-1 focus:ring-primary" />
           <button type="button" disabled={busy} onClick={() => { void remove(memory.id); }} className="min-h-8 px-2 text-text-muted hover:text-status-failed-fg disabled:opacity-50">{t('delete')}</button>
         </div>)}
