@@ -93,6 +93,7 @@ class Narrative:
     cooldowns: dict[str, int] = field(default_factory=dict)
     parked: list[Interest] = field(default_factory=list)
     refused: dict[str, list[str]] = field(default_factory=dict)
+    pending_association: dict[str, str | int] | None = None
 
     def advance(self, turns, complete, personality='', character=None, *, memories=()):
         context = json.dumps({**asdict(replace(self, cooldowns={}, parked=[])),
@@ -151,6 +152,18 @@ class Narrative:
                                 + json.dumps(memories, ensure_ascii=False))
         result = complete(POLICY + style + THREAD_POLICY + context + '\n' + activation + behavior_policy + APPRAISAL + '\n' + permission_policy + interest_policy, turns[-17:])
         data = json.loads(result.strip().removeprefix('```json').removesuffix('```'))
+        confirmed_cooldown = None
+        if self.pending_association and len(turns) >= 2:
+            previous_reply = turns[-2]
+            echo_hash = self.pending_association.get('echo_hash')
+            echo_length = self.pending_association.get('echo_length')
+            if type(echo_hash) is str and type(echo_length) is int and echo_length > 0:
+                for start in range(max(0, len(previous_reply) - echo_length + 1)):
+                    fragment = previous_reply[start:start + echo_length]
+                    if sha256(fragment.encode()).hexdigest() == echo_hash:
+                        confirmed_cooldown = (self.pending_association.get('key'), self.pending_association.get('delay'))
+                        break
+        self = replace(self, pending_association=None)
         topic = data.pop('topic').strip()
         transition = data.pop('transition')
         mode = data.pop('mode')
@@ -298,6 +311,9 @@ class Narrative:
         else:
             pool = []
         cooldowns = {key: remaining - 1 for key, remaining in self.cooldowns.items() if remaining > 1}
+        if confirmed_cooldown and type(confirmed_cooldown[0]) is str and type(confirmed_cooldown[1]) is int:
+            cooldowns[confirmed_cooldown[0]] = confirmed_cooldown[1]
+        pending_association = None
         if (decision.behavior == 'share' and outcome.participation == 'reply'
                 and not decision.recalled and not quiet and not blocked and 'blocked' not in topics.values()
                 and character and character.trust >= 45 and character.guard < 50 and character.anger < 30
@@ -327,9 +343,11 @@ class Narrative:
                         selected = key, delay, echo
             if selected:
                 key, delay, echo = selected
-                cooldowns[key] = delay
+                pending_association = {'key': key, 'delay': delay, 'echo_hash': sha256(echo.encode()).hexdigest(),
+                                       'echo_length': len(echo)}
                 decision = replace(decision, association=echo)
-        return Narrative(topics, topic, quiet, outcome.pending, deferred, decision.behavior, pool, cooldowns, parked, refused), replace(
+        return Narrative(topics, topic, quiet, outcome.pending, deferred, decision.behavior, pool, cooldowns, parked,
+                         refused, pending_association), replace(
             decision, participation=outcome.participation, focus=outcome.execute)
 
     def guidance(self, decision, examples):

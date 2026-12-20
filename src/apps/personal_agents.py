@@ -142,6 +142,7 @@ from .decision_engine import CharacterContext, Intention, Interest
 class NarrativeSnapshot(BaseModel):
     parked: list[Interest] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
     refused: dict[str, list[str]] = Field(default_factory=dict, max_length=256, exclude_if=lambda value: not value)
+    pending_association: dict[str, str | int] | None = None
     cooldowns: dict[str, Annotated[int, Field(ge=1, le=8)]] = Field(default_factory=dict, max_length=8, exclude_if=lambda value: not value)
     interests: list[Interest] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
     deferred: int = Field(default=0, ge=0, le=3, exclude_if=lambda value: value == 0)

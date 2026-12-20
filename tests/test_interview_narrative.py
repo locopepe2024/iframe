@@ -281,6 +281,7 @@ def test_association_tone_and_cooldown_survive_restore():
 
     state, decision = replay(Narrative())
     assert decision.association == memories[1]
+    assert not state.cooldowns and state.pending_association
     saved = NarrativeSnapshot.model_validate(asdict(state)).model_dump_json()
     assert memories[1] not in saved
     state = Narrative(**dict(NarrativeSnapshot.model_validate_json(saved)))
@@ -288,8 +289,14 @@ def test_association_tone_and_cooldown_survive_restore():
     links[1]['echo'] = '窗边的阳光'
     for _ in range(3):
         state, decision = replay(state)
-        assert not decision.association
-    assert replay(state)[1].association == '窗边的阳光'
+        assert decision.association == '窗边的阳光'
+    used, _ = state.advance(['上一轮用户话题', '窗边的阳光', '树影落在纸上'], lambda *_: json.dumps(signal),
+                            character=CharacterContext(trust=60), memories=memories)
+    assert used.cooldowns
+    assert not replay(used)[1].association
+    for _ in range(4):
+        used, _ = replay(used)
+    assert replay(used)[1].association == '窗边的阳光'
     links[1]['tone'] = 'regret'
     assert not replay(state)[1].association
     links[1]['kind'] = 'same'
