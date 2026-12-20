@@ -147,14 +147,14 @@ class NarrativeSnapshot(BaseModel):
     personality_key: str | None = Field(default=None, max_length=64)
     awaiting_finish: bool = Field(default=False, exclude_if=lambda value: not value)
     parked: list[Interest] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
-    refused: dict[str, list[str]] = Field(default_factory=dict, max_length=256, exclude_if=lambda value: not value)
+    refused: dict[str, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_association: dict[str, str | int] | None = None
     cooldowns: dict[str, Annotated[int, Field(ge=1, le=8)]] = Field(default_factory=dict, max_length=8, exclude_if=lambda value: not value)
     interests: list[Interest] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
     deferred: int = Field(default=0, ge=0, le=3, exclude_if=lambda value: value == 0)
     last_behavior: Literal['listen', 'comfort', 'share', 'ask'] | None = None
     pending: Intention | None = None
-    topics: dict[Annotated[str, Field(min_length=1, max_length=80)], Literal['active', 'open', 'closed', 'paused', 'blocked']] = Field(default_factory=dict, max_length=256)
+    topics: dict[Annotated[str, Field(min_length=1, max_length=80)], Literal['active', 'open', 'closed', 'paused', 'blocked']] = Field(default_factory=dict)
     current: str = Field(default='', max_length=80)
     quiet: bool = False
 
@@ -382,7 +382,7 @@ def routes(database):
             raise HTTPException(502, '未能识别本轮话题') from error
         return {'narrative': snapshot.model_dump(exclude_none=True), 'guidance': updated.guidance(decision, EXAMPLES),
                 'relationship': decision.relationship, 'project_draft': decision.intent == 'draft',
-                'chat_start': updated.project.chat_start if updated.project else updated.history_start,
+                'chat_start': max(updated.history_start, updated.project.chat_start if updated.project else 0),
                 'decision_trace': {'scores': decision.scores, 'behavior': decision.behavior,
                                    'score_skip': decision.score_skip, 'awaiting_finish': updated.awaiting_finish,
                                    'remaining': len(updated.interests)},
