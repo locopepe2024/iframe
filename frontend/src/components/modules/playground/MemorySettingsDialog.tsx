@@ -8,6 +8,45 @@ type Memory = { id: string; content: string; source_quote: string; revision?: nu
 type Candidate = { content: string; category: string; source_session_id: string; source_message_id: string; source_quote: string };
 
 type Scope = {id:string; name:string; enabled:boolean};
+type RevisionHistory = {
+  revision: number;
+  original_quote: string | null;
+  versions: { revision: number; content: string; replaced_at: string }[];
+};
+
+function MemoryHistory({ path, revision }: { path: string; revision: number }) {
+  const [history, setHistory] = useState<RevisionHistory>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const load = async () => {
+    if (loading || history) return;
+    setLoading(true);
+    setError('');
+    try {
+      const result = await agentRequest<RevisionHistory>(path + '/history');
+      if (result.revision !== revision) setError('记忆已更新，请重新打开记忆设置。');
+      else setHistory(result);
+    } catch {
+      setError('读取失败，请收起后重新展开。');
+    } finally { setLoading(false); }
+  };
+  return <details className="w-full break-words text-text-muted" onToggle={event => {
+    if (event.currentTarget.open) void load();
+  }}>
+    <summary className="cursor-pointer py-2">更正记录 · 当前第 {revision} 版</summary>
+    <p role="status">{loading ? '读取中…' : error}</p>
+    {history && <div className="space-y-2">
+      <p>以下旧版不参与长期记忆召回。删除记忆会同时删除更正记录。</p>
+      {history.versions.map(version => <div key={version.revision}>
+        <p>第 {version.revision} 版 · {new Date(version.replaced_at.replace(' ', 'T') + 'Z').toLocaleString()} 被替换</p>
+        <p className="whitespace-pre-wrap text-foreground">{version.content}</p>
+      </div>)}
+      {history.versions.length < revision - 1 && <p>部分早期版本未留存。</p>}
+      {history.original_quote && <p>最初来源（非当前依据）：{history.original_quote}</p>}
+    </div>}
+  </details>;
+}
+
 export default function MemorySettingsDialog({onClose,initialAgent}: {onClose:()=>void;initialAgent?:Scope}) {
   const [agents,setAgents] = useState<Scope[]>([]);
   const [selected,setSelected] = useState(initialAgent?.id ?? 'default');
@@ -122,6 +161,8 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
           {memory.source_quote && <p className="w-full break-words text-text-muted">{t('memorySource')}{memory.source_quote}</p>}
           <input aria-label={t('editMemory')} defaultValue={memory.content} key={`${memory.id}:${memory.content}`} onBlur={event => { void edit(memory, event.target.value); }} className="min-w-0 flex-1 bg-transparent text-foreground outline-none focus:ring-1 focus:ring-primary" />
           <button type="button" disabled={busy} onClick={() => { void remove(memory.id); }} className="min-h-8 px-2 text-text-muted hover:text-status-failed-fg disabled:opacity-50">{t('delete')}</button>
+          {personal && memory.revision && memory.revision > 1 && <MemoryHistory key={memory.revision}
+            path={`${prefix}/memories/${memory.id}`} revision={memory.revision} />}
         </div>)}
       </div>
     </section>
