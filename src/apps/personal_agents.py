@@ -2,6 +2,7 @@ import unicodedata
 import json
 import re
 from contextlib import contextmanager
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -88,6 +89,15 @@ def recall(db, owner, agent, question=''):
     return [row[0] for row in rows[:30]]
 
 
+def decision_memories(db, owner, agent, question):
+    from .agent_facts import _recall_terms
+    terms = _recall_terms(question[:500])
+    if not terms:
+        return []
+    return [content for content in recall(db, owner, agent, question)
+            if terms & _recall_terms(content)][:3]
+
+
 class RecallQuery(BaseModel):
     question: str = Field(max_length=4000)
 
@@ -119,11 +129,35 @@ class CompanionProfile(BaseModel):
 
 class CompanionTurn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    reply: str = Field(min_length=1, max_length=32000)
+    reply: str = Field(max_length=32000)
     emotion: str = Field(max_length=80)
+    relationship: dict | None = None
+    feeling: str | None = Field(default=None, max_length=80)
+    motivation: dict[str, str] | None = Field(default=None, max_length=3)
+
+
+from .decision_engine import CharacterContext, Intention, Interest
+
+
+class NarrativeSnapshot(BaseModel):
+    cooldowns: dict[str, Annotated[int, Field(ge=1, le=8)]] = Field(default_factory=dict, max_length=8, exclude_if=lambda value: not value)
+    interests: list[Interest] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
+    deferred: int = Field(default=0, ge=0, le=3, exclude_if=lambda value: value == 0)
+    last_behavior: Literal['listen', 'comfort', 'share', 'ask'] | None = None
+    pending: Intention | None = None
+    topics: dict[Annotated[str, Field(min_length=1, max_length=80)], Literal['active', 'open', 'closed', 'paused', 'blocked']] = Field(default_factory=dict, max_length=256)
+    current: str = Field(default='', max_length=80)
+    quiet: bool = False
+
+
+class NarrativeRequest(BaseModel):
+    character: CharacterContext | None = None
+    revision: int = Field(ge=0)
+    question: str = Field(min_length=1, max_length=4000)
 
 
 class CompanionSession(BaseModel):
+    narrative: NarrativeSnapshot | None = None
     profile: CompanionProfile
     turns: list[CompanionTurn] = Field(max_length=2000)
     revision: int = Field(ge=0)
@@ -307,7 +341,40 @@ def routes(database):
                              (owner, agent)).fetchone()
             if not row:
                 return {'profile': {'name': instance(db, owner, agent)['name']}, 'turns': [], 'revision': 0}
-            return {'profile': json.loads(row[0]), 'turns': json.loads(row[1]), 'revision': row[2]}
+            profile = json.loads(row[0])
+            narrative = profile.pop('_narrative', None)
+            return {'profile': profile, 'turns': json.loads(row[1]), 'revision': row[2], 'narrative': narrative}
+
+    @router.post('/{agent}/companion/plan')
+    def plan(agent: str, body: NarrativeRequest, ctx: UserContext = Depends(require_user_context)):
+        from dataclasses import asdict
+        from .agent_api import TavernRequest, tavern_chat
+        from .interview_policy import EXAMPLES, Narrative
+
+        session = load_chat(agent, ctx.owner_profile_id)
+        if session['revision'] != body.revision:
+            raise HTTPException(409, '请重新打开助理')
+        saved = session.get('narrative') or {}
+        state = Narrative(**dict(NarrativeSnapshot.model_validate(saved)))
+        turns = [part for turn in session['turns'][-8:] for part in (turn['question'], turn['reply'])]
+        with connection(ctx.owner_profile_id, agent) as db:
+            memories = decision_memories(db, ctx.owner_profile_id, agent, body.question)
+
+        def complete(system, history):
+            messages = [{'role': 'system', 'content': system}]
+            messages.extend({'role': ('user', 'assistant')[index % 2], 'content': text}
+                            for index, text in enumerate(history) if text)
+            return tavern_chat(TavernRequest(messages=messages), ctx)['reply']
+
+        try:
+            updated, decision = state.advance([*turns, body.question], complete, session['profile'].get('personality', ''), body.character, memories=memories)
+            snapshot = NarrativeSnapshot(**asdict(updated))
+        except (ValueError, AttributeError, TypeError, KeyError) as error:
+            raise HTTPException(502, '未能识别本轮话题') from error
+        return {'narrative': snapshot.model_dump(exclude_none=True), 'guidance': updated.guidance(decision, EXAMPLES),
+                'relationship': decision.relationship,
+                'recalled': decision.recalled if decision.participation in ('ack', 'reply') else [],
+                'participation': decision.participation, 'floor': decision.floor, 'turn_reason': decision.turn_reason}
 
     @router.put('/{agent}/companion')
     def save_chat(agent: str, body: CompanionSession, owner=Depends(account)):
@@ -315,8 +382,16 @@ def routes(database):
         if not name:
             raise HTTPException(422, '请填写助理名称')
         with connection(owner, agent) as db:
-            profile = body.profile.model_dump_json()
-            turns = json.dumps([turn.model_dump() for turn in body.turns], ensure_ascii=False)
+            payload = body.profile.model_dump()
+            if body.narrative is not None:
+                payload['_narrative'] = body.narrative.model_dump(exclude_none=True)
+            elif body.revision:
+                previous = db.execute('SELECT profile FROM companion_sessions WHERE owner=? AND agent=? AND revision=?',
+                                      (owner, agent, body.revision)).fetchone()
+                if previous and '_narrative' in (saved := json.loads(previous[0])):
+                    payload['_narrative'] = saved['_narrative']
+            profile = json.dumps(payload, ensure_ascii=False)
+            turns = json.dumps([turn.model_dump(exclude_none=True) for turn in body.turns], ensure_ascii=False)
             if body.revision == 0:
                 result = db.execute('INSERT OR IGNORE INTO companion_sessions VALUES (?,?,?,?,1)',
                                     (owner, agent, profile, turns))

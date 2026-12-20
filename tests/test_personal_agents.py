@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from src.apps import personal_agents
 
 
-def test_instance_memory_lifecycle(tmp_path):
+def test_instance_memory_lifecycle(tmp_path, monkeypatch):
     @contextmanager
     def database():
         db = sqlite3.connect(tmp_path / 'agents.sqlite')
@@ -41,11 +41,44 @@ def test_instance_memory_lifecycle(tmp_path):
     assert restored['profile']['voice'] == 'voice-one'
     assert restored['turns'] == snapshot['turns']
     assert client.get(second + '/companion').json()['turns'] == []
+    from src.apps import agent_api
+    prompts = []
+
+    def classify(body, ctx):
+        prompts.append(body.messages[0].content)
+        return {'reply': '{"topic":"放学","transition":"follow","mode":"keep","intent":"story","narrating":true,"open_event":true}'}
+
+    monkeypatch.setattr(agent_api, 'tavern_chat', classify)
+    plan_path = second + '/companion/plan'
+    state = {'current':'放学', 'topics':{'放学':'open'}, 'quiet':True}
+    assert client.put(second + '/companion', json={**snapshot, 'narrative':state}).is_success
+    assert client.post(plan_path, json={'revision':0,'question':'继续'}).status_code == 409
+    assert not prompts
+    plan = client.post(plan_path, json={'revision':1,'question':'继续'}).json()
+    assert plan['narrative'] == state and '不提问' in plan['guidance']
+    assert plan['participation'] == 'silent'
+    assert '只听' in plan['guidance'] and '放学' not in plan['guidance']
+    assert client.get(second + '/companion').json()['revision'] == 1
+    assert client.put(second + '/companion', json={**snapshot, 'revision':1}).is_success
+    assert client.get(second + '/companion').json()['narrative'] == state
+    assert client.get(first + '/companion').json()['narrative'] is None
+    identity.owner_profile_id = 'other'
+    assert client.get(second + '/companion').status_code == 404
+    identity.owner_profile_id = 'first'
     item = client.post(first + '/memories', json={'content': '学校对面的面馆'}).json()
     assert client.get(first + '/recall').json() == []
+    def planned_context(path, question):
+        revision = client.get(path + '/companion').json()['revision']
+        assert client.post(path + '/companion/plan', json={'revision': revision, 'question': question}).is_success
+        return prompts[-1]
+
+    assert '学校对面的面馆' not in planned_context(first, '还记得那家面馆吗？')
     for path in (first, second):
         assert client.put(path + '/memory-settings?enabled=true').is_success
     assert client.get(first + '/recall').json() == ['学校对面的面馆']
+    assert '学校对面的面馆' in planned_context(first, '还记得那家面馆吗？')
+    assert '学校对面的面馆' not in planned_context(first, '我今天去写信了。')
+    assert '学校对面的面馆' not in planned_context(second, '还记得那家面馆吗？')
     assert client.get(second + '/recall').json() == []
     memory = first + '/memories/' + item['id']
     grant = memory + '/grants/' + second.split('/')[-1] + '?revision=1&allow='
