@@ -61,6 +61,14 @@ def test_instance_memory_lifecycle(tmp_path, monkeypatch):
     assert client.get(second + '/companion').json()['revision'] == 1
     assert client.put(second + '/companion', json={**snapshot, 'revision':1}).is_success
     assert client.get(second + '/companion').json()['narrative'] == state
+    retry_plan = client.post(plan_path, json={'revision': 2, 'question': '继续'}).json()
+    retry = {**snapshot, 'revision': 2, 'narrative': retry_plan['narrative'],
+             'turns': [*snapshot['turns'], {'question': '继续', 'reply': '', 'emotion': '平静'}]}
+    assert client.put(second + '/companion', json={**retry, 'narrative': None}).status_code == 412
+    assert client.put(second + '/companion', json=retry).json() == {'revision': 3}
+    assert client.put(second + '/companion', json=retry).json() == {'revision': 3}
+    assert client.put(second + '/companion', json={**retry, 'profile': {'name': '另一份'}}).status_code == 409
+    assert client.get(second + '/companion').json()['turns'] == retry['turns']
     assert client.get(first + '/companion').json()['narrative'] is None
     identity.owner_profile_id = 'other'
     assert client.get(second + '/companion').status_code == 404
