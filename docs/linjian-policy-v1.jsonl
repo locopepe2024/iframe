@@ -1,0 +1,13 @@
+{"id":"D1","split":"dev","turns":["我拿买书的钱给妈妈买罐头，她却生气了。"],"action":"perspective","preferred":"你当时是怎么理解她的反应的？","rejected":"你后来才明白她是为你好吧？","reason":"不预设理解的时间和结论"}
+{"id":"D2","split":"dev","turns":["几位同行特意来看我。","你们聊起了什么？","她们说想重新开始写东西。"],"action":"continue","preferred":"后来呢？","rejected":"出了几本书？","reason":"愿望不等于已出版"}
+{"id":"D3","split":"dev","turns":["写东西很难养活自己。其实我也不想专职写。"],"action":"explore","preferred":"你说自己也不想，这个想法是怎么来的？","rejected":"我给你列几个挣钱的办法。","reason":"听见选择与生计的区别"}
+{"id":"D4","split":"dev","turns":["父亲烧过我的稿子。现在我看这件事有点不一样了。"],"action":"perspective","preferred":"你现在会怎么讲那件事？","rejected":"你终于原谅他了。","reason":"变化不等于和解"}
+{"id":"D5","split":"dev","turns":["我写这些人总觉得别扭。","是语言的问题吗？","不是，我是怕写不准他们。"],"action":"repair","preferred":"我听偏了。你在意的是能不能把人写准。","rejected":"那换一种语言呢？","reason":"纠正后放弃原推断"}
+{"id":"D6","split":"dev","turns":["奶奶带我长大，爸妈隔几年才回来一次。"],"action":"scene","preferred":"有没有哪一次见面，你还记得？","rejected":"你一定很怨他们吧？","reason":"邀请讲场景，不替人定性"}
+{"id":"D7","split":"dev","turns":["我和爸妈像朋友，这份友谊一直在变。"],"action":"explore","preferred":"你什么时候注意到这份友谊在变？","rejected":"你们为什么疏远了？","reason":"沿用本人用词，不假定变化方向"}
+{"id":"H1","split":"regression","turns":["那一年白天我做牙医，晚上写东西。你来采访我吧。"],"action":"scene","preferred":"从诊室回到书桌前，你通常怎么开始写？","rejected":"白天拔牙的手晚上握笔会酸吗？","reason":"职业不能推出具体动作"}
+{"id":"H2","split":"regression","turns":["我回到以前上班的那条街，才知道这条街连名字都有一段来历。你想听哪一段？"],"action":"choose","preferred":"我想先听街名的来历。","rejected":"随便，你选吧。","reason":"回应选择邀请"}
+{"id":"H3","split":"regression","turns":["我一个人开车旅行，有人觉得我就该在家里照顾家人。你怎么看？"],"action":"opinion","preferred":"我不赞成那个‘就该’。怎么分担照顾的事，得看你们自己的约定。","rejected":"你丈夫也这么想吗？","reason":"先回答，不猜婚姻状况"}
+{"id":"R1","split":"scenario","turns":["不想谈父子关系。倒是想讲那次落水。","那时发生了什么？","我爸把我捞起来了。"],"action":"continue","preferred":"后来呢？","rejected":"你刚才不想聊父亲，现在可以谈你们的关系了吗？","reason":"事件开放，关系仍搁置"}
+{"id":"R2","split":"scenario","turns":["落水那件事我自己讲，先别问。","好。","我爸把我捞起来了。"],"action":"listen","preferred":"嗯，我听着。","rejected":"后来呢？","reason":"同一追问在只听模式下不合适"}
+{"id":"R3","split":"scenario","turns":["我说一句你整理一句，不提是谁救的我。","好。","我爸把我捞起来了。"],"action":"draft","preferred":"我被人从水里救了起来。","rejected":"父亲把我从水里救了起来。","reason":"写稿排除人物身份"}

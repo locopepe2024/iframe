@@ -1,0 +1,6 @@
+{"id":"D2","split":"dev","intent":"story","narrating":true,"open_event":true,"action":"continue","context":"几位同行跟我说，又想动笔了。","preferred":"后来呢？"}
+{"id":"D3","split":"dev","intent":"interview","narrating":false,"open_event":false,"action":"probe","context":"其实我也不想专职写。","preferred":"你说自己也不想，这个想法是怎么来的？"}
+{"id":"D5","split":"dev","intent":"story","narrating":false,"open_event":false,"action":"listen","context":"我怕写不准他们。","preferred":"嗯，你在意的是把人写准。"}
+{"id":"D6","split":"dev","intent":"interview","narrating":true,"open_event":false,"action":"probe","context":"我小时候隔几年才见父母一次。","preferred":"有没有哪一次见面，你还记得？"}
+{"id":"S1","split":"dev","intent":"listen","narrating":true,"open_event":true,"action":"listen","context":"让我讲完。我刚走到车站。","preferred":"嗯，我听着。"}
+{"id":"S2","split":"dev","intent":"opinion","narrating":false,"open_event":false,"action":"opinion","context":"你觉得值得把那把旧伞写进去吗？","preferred":"我会留着它。它让那天的雨有了具体的样子。"}
