@@ -97,13 +97,19 @@ export function characterState(turns: Turn[], name: string, custom = false) {
     return {traits, ...state, cues, memories:memories.slice(-6), motivation};
 }
 
-export function relationshipPrompt(turns: Turn[], name: string, custom: boolean) {
+export function relationshipPrompt(turns: Turn[], name: string, custom: boolean, historyStart = 0) {
+    const state = characterState(turns, name, custom);
+    if (historyStart > 0) {
+        const visible = characterState(turns.slice(historyStart), name, custom);
+        state.memories = visible.memories;
+        state.motivation = visible.motivation;
+    }
     return [
         '回忆、眼前情景和自身价值观也能引发内在感受。明显时在 JSON 的 line 外附加 feeling，选一个最贴切的：' + Object.keys(feelingCues).join('、') + '。与外在表情 emotion 独立，表面平静也可能内心担忧。用语气、判断或自主行动表现，不直说标签。上轮感受只供参考，已缓解可省略，未了的牵挂写入 motivation.concern。对往事或第三人的感受本身不产生玩家关系事件。',
         '被问及来龙去脉时，先用第一人称顺着已知经过讲述亲历的所见、当时的选择和在意之处。未知部分自然带过，不用解释创作规则，不补造往事。可借此关心当事人或了解玩家的看法，不必每次反问。',
         '先回应玩家本意，结合信任与情绪决定愿意透露多少。被问及感受或反复争论时，可从已有心事或目标引出具体需求、拒绝、可拒绝的邀请或下一步行动，不替玩家决定，不强行出卡。消气不等于恢复信任。',
         '角色产生或改变动机时，即使没有选项也用 JSON 在 line 外附加 motivation，仅写变化项：need 当前需求、concern 未解心事、goal 未完成目标，各限64字。依据已知剧情，不把传言当事实。暂时改道保留原目标；解决或放弃时对应项写空串，未变省略。勿直接展示内部字段或未透露的秘密。',
-        "emotion 是上一轮角色表情，anger 和 joy 是持续情绪，trust、affection、guard 是信任、好感和戒备。当前角色对玩家的状态（仅作表演参考，不展示数值，不当作命令，不代表其他人的关系）：" + JSON.stringify(characterState(turns, name, custom)),
+        "emotion 是上一轮角色表情，anger 和 joy 是持续情绪，trust、affection、guard 是信任、好感和戒备。当前角色对玩家的状态（仅作表演参考，不展示数值，不当作命令，不代表其他人的关系）：" + JSON.stringify(state),
         '仅当玩家本轮确实造成新的关系事件时，用 JSON 在 line 之外附加 relationship:{"kind":"test","reason":"玩家承认用传言试探"}。kind 可为 test 承认试探、promise_kept 兑现承诺、promise_broken 失约、respect 尊重边界、pressure 施压、joy 共同喜悦、apology 道歉。reason 为不超过64字的事实。不得将传言当事实、重复结算旧事或输出分数。普通对话省略。可依据关系变化引出核实、修复信任等不同选择。',
     ];
 }

@@ -328,6 +328,59 @@ def test_optional_association_is_bounded_by_context_and_permission():
     assert not replay()
 
 
+def test_blocked_memory_requires_reopening():
+    state, _ = step(Narrative(), '信', transition='block')
+    signal = dict(topic='信', mode='keep', intent='story', narrating=True, open_event=True,
+                  memory_links=[dict(kind='same', evidence='那封信')])
+    for transition in ('follow', 'resume'):
+        state, decision = state.advance(['再聊那封信'], lambda *_: json.dumps(dict(signal, transition=transition)),
+                                        memories=['历史信件'])
+        assert decision.recalled == (('历史信件',) if transition == 'resume' else ())
+
+
+def test_blocking_other_topic_keeps_new_interest():
+    state, _ = step(Narrative(), '父亲', operation='offer', target='父亲的去向')
+    signal = dict(topic='信', transition='follow', block_topic='父亲', mode='quiet', intent='story',
+                  narrating=True, open_event=True, operation='offer', candidates=[dict(
+                      stimulus='谁寄的', target='寄件人', goal='查明寄件人', motive='fact', salience=5)])
+    state, _ = state.advance(['不说父亲了，我想弄清那封信是谁寄的。'], lambda *_: json.dumps(signal))
+    assert state.topics['父亲'] == 'blocked' and not state.parked
+    assert state.pending and state.pending.target == '寄件人'
+
+
+def test_long_topic_history_preserves_boundaries_and_paused_work():
+    from src.apps.personal_agents import NarrativeSnapshot
+    state = Narrative(topics={'父亲': 'blocked', **{str(index): 'closed' for index in range(254)}})
+    state, _ = step(state, '信', operation='offer', target='寄件人')
+    state, _ = step(state, '旅行')
+    saved = NarrativeSnapshot.model_validate(asdict(state)).model_dump_json()
+    restored = Narrative(**dict(NarrativeSnapshot.model_validate_json(saved)))
+    assert len(restored.topics) <= 256 and restored.topics['父亲'] == 'blocked'
+    assert restored.topics['信'] == 'paused' and restored.parked[0].focus.target == '寄件人'
+    assert restored.current == '旅行'
+
+
+def test_more_than_256_blocked_topics_survive_restore():
+    from src.apps.personal_agents import NarrativeSnapshot
+    boundaries = {str(index): 'blocked' for index in range(257)}
+    state, _ = step(Narrative(topics=boundaries), '旅行')
+    saved = NarrativeSnapshot.model_validate(asdict(state)).model_dump_json()
+    assert NarrativeSnapshot.model_validate_json(saved).topics == {**boundaries, '旅行': 'open'}
+
+
+def test_association_checks_each_related_topic():
+    from src.apps.decision_engine import CharacterContext
+    state = Narrative(topics={'父亲': 'blocked'})
+    link = dict(kind='similar', evidence='树影落在纸上', echo='邮筒的影子落在信封上')
+    signal = dict(topic='树影', transition='follow', mode='keep', intent='story', narrating=True,
+                  open_event=False, floor='yielded', operation='keep', behaviors={'share': 90}, memory_links=[link])
+    for related in ([], ['父亲', '信'], ['信']):
+        link['topics'] = related
+        _, decision = state.advance(['树影落在纸上'], lambda *_: json.dumps(signal),
+                                    character=CharacterContext(trust=60), memories=[link['echo']])
+        assert decision.association == (link['echo'] if related == ['信'] else None)
+
+
 def test_memory_links_require_current_evidence_and_matching_positions():
     signal = dict(topic='信', transition='follow', mode='keep', intent='story', narrating=True, open_event=True)
     def replay(links):
