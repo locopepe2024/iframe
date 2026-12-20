@@ -36,6 +36,7 @@ class Decision:
     relationship: RelationshipSignal | None = None
     recalled: tuple[str, ...] = ()
     association: str | None = None
+    scores: dict[str, float] = field(default_factory=dict)
 
     @property
     def turn_reason(self):
@@ -193,6 +194,11 @@ class Narrative:
         if self.interests or (operation == 'offer' and data.get('candidates')):
             prior = self.interests or ([Interest(focus=self.pending, waited=self.deferred)] if self.pending else [])
             pool = compete(prior, data, topic, turns[-1])
+            statuses = data.get('interests')
+            if (operation == 'cancel' and pool and isinstance(statuses, dict)
+                    and any(statuses.get(item.focus.target) in ('answered', 'refused') for item in prior)
+                    and any(statuses.get(item.focus.target) == 'active' for item in pool)):
+                operation = 'keep'
             if operation == 'cancel' or blocked or topics[topic] in ('blocked', 'closed'):
                 pool = []
             if pool:
@@ -226,6 +232,8 @@ class Narrative:
             new_focus = operation == 'offer' and bool(stimulus and data.get('target')) and decision.floor == 'yielded'
             release = operation == 'release' and self.pending is not None and self.pending.topic == topic
             behavior = choose_behavior(scores, data.get('preferences'), character=character,
+                                       event=decision.relationship.kind if decision.relationship else None,
+                                       trace=decision.scores,
                                        deferred=self.deferred if release else 0,
                                        previous=self.last_behavior if topic == self.current else None,
                                        can_ask=new_focus or release or (not pool and decision.open_event and operation != 'cancel'))

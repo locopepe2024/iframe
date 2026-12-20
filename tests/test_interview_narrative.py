@@ -67,6 +67,30 @@ def test_separate_interests_restore_resolve_and_expire():
     assert not state.pending and not state.interests
 
 
+def test_partial_cancel_preserves_other_active_interest_without_asking():
+    cues = [dict(stimulus='讲述', target=target, goal=target, motive='fact', salience=5)
+            for target in ('寄信人', '邮票')]
+    state, _ = step(Narrative(), '信', operation='offer', candidates=cues)
+    state, decision = step(state, '信', operation='cancel', interests={'寄信人': 'refused', '邮票': 'active'})
+    assert state.pending.target == '邮票' and not decision.focus
+    state, _ = step(state, '信', operation='cancel')
+    assert not state.interests and not state.pending
+
+
+def test_current_event_changes_close_competition_without_mutating_history():
+    state = Narrative()
+    def decide(kind, evidence='讲述'):
+        return step(state, '信', operation='keep', floor='yielded',
+                    relationship={'kind': kind, 'evidence': evidence},
+                    behaviors={'listen': 76, 'share': 78, 'comfort': 74})[1]
+    assert decide('pressure').behavior == 'listen'
+    assert decide('pressure', '没有说过').behavior == 'share'
+    apology = decide('apology')
+    assert apology.behavior == 'comfort' and apology == decide('apology')
+    assert set(apology.scores) == {'listen', 'share', 'comfort'}
+    assert state.last_behavior is None
+
+
 def test_competing_cues_respect_quiet_and_user_priority():
     from src.apps.decision_engine import select_cue
     text = '我攥着纽扣，哭了，还记得月牙划痕。'

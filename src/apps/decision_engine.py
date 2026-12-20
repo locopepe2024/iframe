@@ -110,7 +110,8 @@ def resolve_floor(floor, participation, *, quiet, direct):
     return participation
 
 
-def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0, previous=None):
+def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0, previous=None,
+                    event=None, trace=None):
     if not isinstance(scores, dict):
         return None
     weights = preferences if isinstance(preferences, dict) else {}
@@ -137,6 +138,16 @@ def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0,
             options['listen'] += min(10, caution / 3) + anger / 5.5
         if 'share' in options and caution < 15 and anger < 70:
             options['share'] += character.joy / 20 + max(0, min(character.trust, character.affection) - 50) / 10
+    if event in ('pressure', 'test', 'promise_broken'):
+        for action in ('ask', 'share'):
+            if action in options:
+                options[action] -= 6
+    elif event in ('apology', 'respect') and 'comfort' in options:
+        options['comfort'] += 5
+    elif event in ('promise_kept', 'joy') and 'share' in options:
+        options['share'] += 4
+    if trace is not None:
+        trace.update({action: round(score, 2) for action, score in options.items()})
     if previous in options and max(options.values()) - options[previous] < 3:
         return previous
     return max(options, key=options.get)

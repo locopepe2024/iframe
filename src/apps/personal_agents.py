@@ -373,6 +373,8 @@ def routes(database):
             raise HTTPException(502, '未能识别本轮话题') from error
         return {'narrative': snapshot.model_dump(exclude_none=True), 'guidance': updated.guidance(decision, EXAMPLES),
                 'relationship': decision.relationship,
+                'decision_trace': {'scores': decision.scores, 'behavior': decision.behavior,
+                                   'remaining': len(updated.interests)},
                 'recalled': decision.recalled if decision.participation in ('ack', 'reply') else [],
                 'participation': decision.participation, 'floor': decision.floor, 'turn_reason': decision.turn_reason}
 
