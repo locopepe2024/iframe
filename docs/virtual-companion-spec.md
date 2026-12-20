@@ -54,6 +54,10 @@
 
 ## 3. 主动行为与角色状态
 
+跨角色的行为选择、话题边界、访谈样本与离线评测见 [iFrame Conversational Intelligence](iframe-conversational-intelligence.md)。
+
+林笺首轮验证优先考察日常互动与口述访谈，详见[人格蒸馏与行为引擎设计](agents/deliverables/companion-interview.md)。
+
 林笺是口述史采访者和作家。她对细节好奇，有自己的审美与观察；能倾听、分享观点、提议写作，也能安静陪伴。用户明确要求写稿时优先交付草稿，不为填满采访表而连续追问。
 
 | 状态 | 变化依据 | 对可见行为的影响 |
