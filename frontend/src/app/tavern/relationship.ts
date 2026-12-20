@@ -23,7 +23,8 @@ export function readFeeling(value: unknown): Feeling | undefined {
     if (typeof value === "string" && Object.prototype.hasOwnProperty.call(feelingCues, value)) return value as Feeling;
 }
 
-type Turn = {feeling?: Feeling | null; emotion?: string | null; relationship?: RelationshipEvent | null; motivation?: Motivation | null};
+export type Temperament = {sensitivity:number; tolerance:number; curiosity:number};
+type Turn = {temperament?: Temperament | null; feeling?: Feeling | null; emotion?: string | null; relationship?: RelationshipEvent | null; motivation?: Motivation | null};
 
 export function readMotivation(raw: unknown): Motivation | undefined {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
@@ -48,12 +49,14 @@ export function readEvent(raw: unknown): RelationshipEvent | undefined {
 const clamp = (value: number) => Math.min(100, Math.max(0, value));
 
 export function stateHistory(turns: Turn[], name: string, custom = false) {
-    const traits = !custom && name === "江灼" ? {independence:95, sensitivity:70, tolerance:40} : {independence:50, sensitivity:50, tolerance:50};
+    const defaults = !custom && name === "江灼" ? {independence:95, sensitivity:70, tolerance:40} : {independence:50, sensitivity:50, tolerance:50};
+    let traits = defaults;
     const state = {trust:45, affection:50, guard:40, anger:0, joy:0};
     const memories: RelationshipEvent[] = [];
     const motivation: Motivation = {};
     const history = [{...state, emotion: "", feeling: readFeeling(null)}];
     for (const turn of turns) {
+        traits = turn.temperament ? {...defaults, ...turn.temperament} : defaults;
         const change = readMotivation(turn.motivation);
         if (change) {
             for (const field of fields) {
@@ -62,7 +65,7 @@ export function stateHistory(turns: Turn[], name: string, custom = false) {
             }
         }
         state.anger = clamp(state.anger - Math.round(4 + traits.tolerance / 10));
-        state.joy = clamp(state.joy - 6);
+        state.joy = clamp(state.joy - (turn.temperament ? Math.round(3 + traits.tolerance * .06) : 6));
         const event = readEvent(turn.relationship);
         if (!event) {
             history.push({...state, emotion: turn.emotion || "", feeling: readFeeling(turn.feeling)});
@@ -74,7 +77,8 @@ export function stateHistory(turns: Turn[], name: string, custom = false) {
         state.affection = clamp(state.affection + delta.affection);
         state.guard = clamp(state.guard + Math.round(delta.guard * resistance));
         state.anger = clamp(state.anger + Math.round(delta.anger * (delta.anger > 0 ? traits.sensitivity / 70 : 1)));
-        state.joy = clamp(state.joy + delta.joy);
+        const joyScale = turn.temperament && delta.joy > 0 ? .5 + traits.sensitivity / 100 : 1;
+        state.joy = clamp(state.joy + Math.round(delta.joy * joyScale));
         memories.push(event);
         history.push({...state, emotion: turn.emotion || "", feeling: readFeeling(turn.feeling)});
     }

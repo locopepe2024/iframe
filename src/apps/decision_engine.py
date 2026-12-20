@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Intention(BaseModel):
+    writing_gap: str | None = Field(default=None, min_length=1, max_length=120)
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     topic: str = Field(min_length=1, max_length=80)
     target: str = Field(min_length=1, max_length=100)
@@ -14,6 +15,7 @@ class Intention(BaseModel):
 
 
 class Cue(BaseModel):
+    writing_gap: str | None = Field(default=None, min_length=1, max_length=120)
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     stimulus: str = Field(min_length=1, max_length=80)
     target: str = Field(min_length=1, max_length=100)
@@ -48,15 +50,76 @@ def select_cue(candidates, preferences, text):
     return next(iter(rank_cues(candidates, preferences, text)), None)
 
 
+class WritingProject(BaseModel):
+    chat_start: int = Field(default=0, ge=0)
+    goal: str = Field(min_length=1, max_length=4000)
+    paused: bool = False
+    sources: dict[int, str] = Field(default_factory=dict, max_length=2000)
+
+    def verified(self, turns):
+        return self.model_copy(update={'sources': {
+            index: quote for index, quote in self.sources.items()
+            if 0 <= index < len(turns) // 2 and quote.strip() and quote in turns[index * 2]
+        }})
+
+    @staticmethod
+    def update_from_turn(project, signal, turns, *, blocked, history_start=0):
+        if not isinstance(signal, dict):
+            return project
+        evidence = signal.get('evidence')
+        action = signal.get('action')
+        if isinstance(evidence, str) and evidence.strip() and evidence in turns[-1]:
+            if action == 'end':
+                return None
+            if (action == 'start' and not project) or (action == 'replace' and project):
+                sources = {}
+                include = signal.get('include')
+                if not project and not blocked and isinstance(include, list):
+                    current = len(turns) // 2
+                    for excerpt in include:
+                        if not isinstance(excerpt, str) or not excerpt.strip():
+                            continue
+                        for index in range(current - 1, max(history_start, current - 8) - 1, -1):
+                            if excerpt in turns[index * 2]:
+                                sources[index] = excerpt.strip()
+                                break
+                project = WritingProject(goal=evidence, sources=sources, chat_start=len(turns) // 2 if project else history_start)
+            elif project and action in ('pause', 'resume'):
+                project = project.model_copy(update={'paused': action == 'pause', 'chat_start': len(turns) // 2})
+        if not project:
+            return None
+        sources = {str(index): quote for index, quote in project.sources.items()}
+        remove = signal.get('remove')
+        if isinstance(remove, list):
+            for index in remove:
+                if type(index) in (int, str):
+                    sources.pop(str(index), None)
+        removed = len(sources) != len(project.sources)
+        sources = {int(index): quote for index, quote in sources.items()}
+        if removed:
+            project = project.model_copy(update={'chat_start': len(turns) // 2 + 1})
+        quote = signal.get('quote')
+        if (not blocked and not project.paused and isinstance(quote, str)
+                and quote.strip() and quote in turns[-1]):
+            sources[len(turns) // 2] = quote.strip()
+        return project.model_copy(update={'sources': sources})
+
+
+class Temperament(BaseModel):
+    sensitivity: int = Field(strict=True, ge=0, le=100)
+    tolerance: int = Field(strict=True, ge=0, le=100)
+    curiosity: int = Field(strict=True, ge=0, le=100)
+
+
 class Interest(BaseModel):
     focus: Intention
     priority: int = Field(default=3, ge=1, le=5)
     explicit: bool = False
     waited: int = Field(default=0, ge=0, le=3)
-    idle: int = Field(default=0, ge=0, le=5)
+    idle: int = Field(default=0, ge=0, le=8)
 
 
-def compete(interests, data, topic, text):
+def compete(interests, data, topic, text, *, temperament=None):
     preferences = data.get('preferences')
     weights = preferences if isinstance(preferences, dict) else {}
     updates = data.get('interests')
@@ -68,19 +131,23 @@ def compete(interests, data, topic, text):
         if focus.topic != topic or status in ('answered', 'refused'):
             continue
         idle = 0 if status == 'active' else item.idle + 1
-        if idle <= 5:
+        persistence = 5
+        if temperament and (focus.motive == 'fact' or focus.writing_gap):
+            persistence += round((temperament.curiosity - 50) * .06)
+        if idle <= persistence:
             pool[focus.target] = item.model_copy(update={'idle': idle})
     if data.get('operation') == 'offer':
         for cue in rank_cues(data.get('candidates'), preferences, text):
             if updates.get(cue.target) in ('answered', 'refused') or any(item.focus.goal == cue.goal for item in pool.values()):
                 continue
-            focus = Intention(topic=topic, **cue.model_dump(include={'target', 'goal', 'motive', 'stimulus'}))
+            focus = Intention(topic=topic, writing_gap=cue.writing_gap if cue.motive == 'writing' else None,
+                              **cue.model_dump(include={'target', 'goal', 'motive', 'stimulus'}))
             pool.setdefault(cue.target, Interest(focus=focus, priority=cue.salience, explicit=cue.explicit))
 
     def score(item):
         bias = weights.get(item.focus.motive, 0)
         bias = bias if type(bias) is int and 0 <= bias <= 3 else 0
-        return (item.explicit, item.priority + bias + item.waited * .5 - item.idle, -item.idle, item.priority)
+        return (not item.idle, item.explicit, item.priority + bias + item.waited * .5 - item.idle, -item.idle, item.priority)
 
     return sorted(pool.values(), key=score, reverse=True)[:4]
 
@@ -111,7 +178,7 @@ def resolve_floor(floor, participation, *, quiet, direct):
 
 
 def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0, previous=None,
-                    event=None, trace=None):
+                    event=None, trace=None, temperament=None, ask_trait='fact'):
     if not isinstance(scores, dict):
         return None
     weights = preferences if isinstance(preferences, dict) else {}
@@ -125,12 +192,14 @@ def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0,
         return 'listen'
     best = max(options.values())
     options = {action: score for action, score in options.items() if best - score <= 20}
-    for action, trait in [('comfort', 'emotion'), ('share', 'writing'), ('ask', 'fact')]:
+    for action, trait in [('comfort', 'emotion'), ('share', 'writing'), ('ask', ask_trait)]:
         bias = weights.get(trait, 0)
         if action in options and type(bias) is int and 0 <= bias <= 3:
             options[action] += 3.5 * bias
     if 'ask' in options:
         options['ask'] += min(9, deferred * 3)
+        if temperament:
+            options['ask'] += (temperament.curiosity - 50) / 10
     if character:
         caution = max(0, character.guard - 50, 50 - character.trust)
         anger = max(character.anger, 70 if character.emotion == '愤怒' else 0)
@@ -141,9 +210,9 @@ def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0,
     if event in ('pressure', 'test', 'promise_broken'):
         for action in ('ask', 'share'):
             if action in options:
-                options[action] -= 6
+                options[action] -= 6 if not temperament else 3 + temperament.sensitivity * .06
     elif event in ('apology', 'respect') and 'comfort' in options:
-        options['comfort'] += 5
+        options['comfort'] += 5 if not temperament else 2 + temperament.tolerance * .06
     elif event in ('promise_kept', 'joy') and 'share' in options:
         options['share'] += 4
     if trace is not None:

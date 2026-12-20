@@ -127,7 +127,11 @@ class CompanionProfile(BaseModel):
     mood: str = Field(default='平静', max_length=80)
 
 
+from .decision_engine import CharacterContext, Intention, Interest, Temperament, WritingProject
+
+
 class CompanionTurn(BaseModel):
+    temperament: Temperament | None = None
     question: str = Field(min_length=1, max_length=4000)
     reply: str = Field(max_length=32000)
     emotion: str = Field(max_length=80)
@@ -136,10 +140,12 @@ class CompanionTurn(BaseModel):
     motivation: dict[str, str] | None = Field(default=None, max_length=3)
 
 
-from .decision_engine import CharacterContext, Intention, Interest
-
-
 class NarrativeSnapshot(BaseModel):
+    history_start: int = Field(default=0, ge=0, exclude_if=lambda value: value == 0)
+    project: WritingProject | None = None
+    temperament: Temperament | None = None
+    personality_key: str | None = Field(default=None, max_length=64)
+    awaiting_finish: bool = Field(default=False, exclude_if=lambda value: not value)
     parked: list[Interest] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
     refused: dict[str, list[str]] = Field(default_factory=dict, max_length=256, exclude_if=lambda value: not value)
     pending_association: dict[str, str | int] | None = None
@@ -359,7 +365,7 @@ def routes(database):
             raise HTTPException(409, '请重新打开助理')
         saved = session.get('narrative') or {}
         state = Narrative(**dict(NarrativeSnapshot.model_validate(saved)))
-        turns = [part for turn in session['turns'][-8:] for part in (turn['question'], turn['reply'])]
+        turns = [part for turn in session['turns'] for part in (turn['question'], turn['reply'])]
         with connection(ctx.owner_profile_id, agent) as db:
             memories = decision_memories(db, ctx.owner_profile_id, agent, body.question)
 
@@ -375,10 +381,12 @@ def routes(database):
         except (ValueError, AttributeError, TypeError, KeyError) as error:
             raise HTTPException(502, '未能识别本轮话题') from error
         return {'narrative': snapshot.model_dump(exclude_none=True), 'guidance': updated.guidance(decision, EXAMPLES),
-                'relationship': decision.relationship,
+                'relationship': decision.relationship, 'project_draft': decision.intent == 'draft',
+                'chat_start': updated.project.chat_start if updated.project else updated.history_start,
                 'decision_trace': {'scores': decision.scores, 'behavior': decision.behavior,
+                                   'score_skip': decision.score_skip, 'awaiting_finish': updated.awaiting_finish,
                                    'remaining': len(updated.interests)},
-                'recalled': decision.recalled if decision.participation in ('ack', 'reply') else [],
+                'recalled': decision.recalled if decision.intent != 'draft' and decision.participation in ('ack', 'reply') else [],
                 'participation': decision.participation, 'floor': decision.floor, 'turn_reason': decision.turn_reason}
 
     @router.put('/{agent}/companion')
