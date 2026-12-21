@@ -1,4 +1,5 @@
 import json
+import re
 from hashlib import sha256
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -81,7 +82,7 @@ def decide(turns, complete):
     return Decision(**json.loads(result.strip().removeprefix('```json').removesuffix('```')))
 
 
-THREAD_POLICY = '''另输出 topic（沿用已有话题名或新建简短事件名），transition（follow 跟随、pause 暂放、block 明确不再谈、close 讲完、resume 用户明确重新展开），mode（keep 默认、quiet 用户要求只听、ask 用户明确恢复提问）。
+THREAD_POLICY = '''另输出 topic（沿用已有话题名或新建简短事件名），transition（follow 跟随、pause 暂放、block 明确不再谈、close 结束话题、resume 用户明确重新展开），mode（keep 默认、quiet 用户要求只听、ask 用户明确恢复提问）。讲完后邀请提问是交出话轮，使用 follow、interview、yielded，不是 close。
 只标注当前事件，出现相同人物不是重开旧话题。若用户拒绝一件事并转向另一件，另用 block_topic 标记拒绝对象，否则为空字符串。转场时 topic 和 transition 都描述新话题，旧话题自动搁置。延续已有故事须逐字复用已有话题名。回答必须符合这个结构，不要输出其他字段：
 先独立判断 participation：wait 表达未完或明确让你等，silent 用户仍在讲或只需安静听，ack 适合轻声附和且上一轮没有附和，reply 已交出话轮、明确提问或请求。故事有后续不等于交出话轮。引语中的问句不是向你提问。明确要求不回应选 silent。连续用户消息合起来判断，以最后的意图为准。
 另判断 operation：offer 记录一个用户亲口提到、尚未解释且值得了解的细节，target 填简短线索，不写对白；keep 继续等待；release 仅当已有线索仍未解答、用户交出话轮且允许深入时才提出；cancel 已解释、用户拒绝或不再相关。优先取消已解答的线索，即使在只听期间。不要围绕拒绝对象建立线索。除 offer 外 target 为空。
@@ -214,7 +215,8 @@ class Narrative:
                             '仅用户明确改口才用 corrected，另给 replacement 为更正后仍未知的完整目标（100字以内），仅明确推翻整个问题时填 null。沿用原 topic 作为标识，标识不是事实，以最新目标为准。'
                             '前后矛盾但未明确更正时不改写，允许时温和核对。助手旧断言不是证据，用户指出助手推断错误时保留未解问题，不标 answered。'
                             '新线索不是答案；只有用户主动回到该事件才恢复同一 topic。clue 时 evidence 最多80字，另给 salience 整数1至5，评估 ask 但不强迫追问，不重复放入 candidates。')
-        interest_policy += ('clarified 是当前话题已核对的用户说法，不是客观证明。不要因旧说法重复提问。若用户明确再次改口或撤回，'
+        interest_policy += ('用户明确解释了原有澄清问题（如说明两件事的次序），必须在 question_updates 用 answered 和完整原话关闭该项，不另追问。'
+                            'clarified 是当前话题已核对的用户说法，不是客观证明。不要因旧说法重复提问。若用户明确再次改口或撤回，'
                             '给出 clarification_updates 数组，每项 {"target":"原目标","action":"corrected 或 withdrawn","evidence":"本轮连续原话"}。'
                             '仅修正同一件事，新增经历不替换。明确解答澄清时用 answered，evidence 保留完整否定和限定语。'
                             '若本轮与此前用户原话存在影响理解的矛盾或身份歧义，另填 clarification={"quote":"本轮具体连续原话，最多80字",'
@@ -238,7 +240,7 @@ class Narrative:
                                 '仅在用户明确重提同一经历时考虑分享，词语相似不等于同一事件。以本轮陈述为准，'
                                 '不要把记忆当本轮刺激、关系证据或新话题；不得借此重提拒谈内容或改变说话许可。'
                                 + json.dumps(memories, ensure_ascii=False))
-        visible_history = turns[max(2 * self.history_start, len(turns) - 17):]
+        visible_history = turns[max(2 * self.history_start, len(turns) - 17):] or turns[-1:]
         result = complete(POLICY + style + THREAD_POLICY + context + '\n' + activation + behavior_policy + APPRAISAL + '\n' + permission_policy + interest_policy, visible_history)
         data = json.loads(result.strip().removeprefix('```json').removesuffix('```'))
         if personality_key and not temperament and data.get('temperament') is not None:
@@ -274,6 +276,12 @@ class Narrative:
         if self.current != topic and topics.get(self.current) in ('open', 'active'):
             topics[self.current] = 'paused'
         previous = topics.pop(topic, None)
+        invited = (topic == self.current and previous in ('active', 'open') and not blocked
+                   and decision.floor == 'yielded' and decision.participation == 'reply'
+                   and not re.search(r'别问|不要问|不想谈|不想聊|不再问|只听|不许问', turns[-1])
+                   and bool(re.search(r'(?:^|[。！？])(?:我讲完了[，。])?你(?:有什么想问的|想问(?:点|些)?什么|可以问了)[吗呢？?。！!]*$', turns[-1].strip())))
+        if invited and transition == 'close' and decision.intent == 'interview':
+            transition = 'follow'
         if transition == 'pause' and self.current and topic != self.current and previous is None:
             transition = 'follow'
         if transition == 'block' or previous == 'blocked' and transition != 'resume':
@@ -450,7 +458,9 @@ class Narrative:
         proposed = data.get('open_question')
         if isinstance(proposed, dict) and active and not blocked and not removed and not ended and decision.intent != 'draft':
             quote, target = proposed.get('quote'), proposed.get('target')
-            if (isinstance(quote, str) and quote.strip() and quote in turns[-1]
+            assistant_question = (isinstance(quote, str) and bool(re.search(
+                r'(?:你|您|请问|能否|可以).{0,30}[?？]$', quote.strip())))
+            if (isinstance(quote, str) and quote.strip() and not assistant_question and quote in turns[-1]
                     and isinstance(target, str) and 0 < len(target.strip()) <= 100
                     and target not in refused.get(topic, ()) and (topic, target) not in closed_targets
                     and statuses.get(target) not in ('answered', 'refused')
@@ -458,9 +468,24 @@ class Narrative:
                 questions.append(OpenQuestion(origin='user', turn=len(turns)//2, topic=topic, target=target, quote=quote))
         revised = sum(item in questions for item in revisions.values())
         decision.question_trace.update(closed=len(resolved) - revised, revised=revised, clues=0)
+        just_clarified = any(item.topic == topic and item.answer_turn == len(turns)//2 for item in answers)
+        if (just_clarified and active and not quiet and not blocked and not removed and not ended
+                and decision.intent in ('story', 'interview', 'listen') and not decision.requested_help
+                and decision.participation == 'reply' and decision.floor == 'yielded'
+                and not re.search(r'[?？]|请|帮我|继续问', turns[-1])):
+            decision.question_trace['clarification'] = 'acknowledged'
+            decision = replace(decision, intent='listen', recalled=(), open_event=False)
+            operation = data['operation'] = 'keep'
         conflict = data.get('clarification')
-        if (isinstance(conflict, dict) and active and not denied and not blocked and not removed and not ended and not resolved
-                and not decision.requested_help and decision.intent != 'draft' and not refused.get(topic)):
+        year_conflict = first_event_conflict(visible_history[::2]) if topic == self.current else None
+        if year_conflict and not isinstance(conflict, dict):
+            conflict = year_conflict
+        pausing = (transition == 'pause' and topic == self.current and previous in ('active', 'open')
+                   and topics[topic] == 'paused')
+        if (isinstance(conflict, dict) and (active or pausing) and not denied and not blocked and not removed
+                and not ended and not resolved and not just_clarified
+                and not decision.requested_help and decision.intent != 'draft' and not refused.get(topic)
+                and not re.search(r'(?:说|记|写|弄)错了|更正一下|改口', turns[-1])):
             previous_quote = conflict.get('previous')
             history = visible_history[:-1:2]
             if (isinstance(previous_quote, str) and len(previous_quote.strip()) >= 2
@@ -469,7 +494,10 @@ class Narrative:
                 if clarification and statuses.get(clarification.target) not in ('answered', 'refused', 'corrected'):
                     questions.append(clarification)
                     decision.question_trace['clarification'] = 'deferred'
-                    if (decision.intent in ('story', 'interview') and not quiet and decision.floor == 'yielded'
+                    if (active and invited and not quiet and not awaiting_finish and decision.floor == 'yielded'
+                            and decision.participation == 'reply' and decision.intent in ('listen', 'interview', 'story')):
+                        decision = replace(decision, intent='interview')
+                    if (active and decision.intent in ('story', 'interview') and not quiet and decision.floor == 'yielded'
                             and decision.participation == 'reply'):
                         operation = data['operation'] = 'offer'
                         clues[None] = (clarification, clarification.quote, 5)
@@ -522,7 +550,7 @@ class Narrative:
                         or type(salience) is not int or not 1 <= salience <= 5):
                     continue
                 decision.question_trace['clues'] += 1
-                candidates.append(dict(target=item.target, stimulus=quote, salience=salience,
+                candidates.append(dict(target=item.target, stimulus=quote, salience=salience, explicit=item.clarification and invited,
                                        goal='仅求证，不预设答案：' + item.target, motive='fact'))
                 operation = data['operation'] = 'offer'
                 data['candidates'] = candidates
@@ -726,6 +754,8 @@ class Narrative:
             decision, participation=outcome.participation, focus=outcome.execute)
 
     def guidance(self, decision, examples):
+        if decision.question_trace.get('clarification') == 'acknowledged':
+            return '先用一句话自然接住用户刚澄清的内容，保留次序和限定语，不再提旧说法，不追问、不延伸。'
         if decision.requested_help:
             return ('只协助梳理以下明确求助，不提及已拒谈或撤回的内容。先给一个具体切入点，必要时只问一个开放问题，'
                     '只说一句。不给选项、不列感官类别、不连问、不预设正反面、物品归属或因果。已知信息不再询问。'
@@ -776,15 +806,37 @@ class Narrative:
         return guidance(decision, example) + ' 只承接当前讲述，不复述内部标签或重提已搁置的话题。'
 
 
+def first_event_conflict(utterances):
+    if len(utterances) < 2:
+        return None
+    pattern = re.compile(r'((?:我家|我们家|我们|我)第一次[\u3400-\u9fff]{1,12}?)(?:是在|发生在|是|在)([12]\d{3})年')
+
+    def statement(text):
+        return pattern.fullmatch(re.split(r'[。！!]', text.strip(), maxsplit=1)[0])
+
+    current = statement(utterances[-1])
+    if current:
+        for text in reversed(utterances[:-1]):
+            if re.search(r'(?:说|记|写|弄)错了|更正一下|改口', text):
+                break
+            previous = statement(text)
+            if previous and previous[1] == current[1]:
+                if previous[2] != current[2]:
+                    return {'quote': current[0], 'previous': previous[0], 'aspect': '时间'}
+                break
+    return None
+
+
 def clarification_question(signal, text, topic, turn, questions):
     quote, aspect = signal.get('quote'), signal.get('aspect')
     if (not isinstance(quote, str) or not 2 <= len(quote.strip()) <= 80 or quote not in text
             or not isinstance(aspect, str) or not 1 <= len(aspect.strip()) <= 20):
         return None
     aspect = aspect.strip()
+    aspect = {'年份': '时间', '是否同一人': '是否同一个人'}.get(aspect, aspect)
     if aspect not in ('时间', '地点', '身份', '人物关系', '事件关系', '是否同一件事', '是否同一个人', '先后顺序', '来源'):
         aspect = '具体含义'
-    target = f'核对“{quote.strip()}”的{aspect}'
+    target = f'核对“{quote.strip()}”{aspect}' if aspect.startswith('是否') else f'核对“{quote.strip()}”的{aspect}'
     if any(item.topic == topic and (item.target == target or item.clarification and item.quote == quote)
            for item in questions):
         return None
@@ -792,8 +844,9 @@ def clarification_question(signal, text, topic, turn, questions):
 
 
 def clarification_guidance(target):
-    return ('只围绕用户已说的细节，自然地问一个简短的澄清问题。不要预设是同一人或同一件事，不列备选、不暗示答案，'
-            '不引用未确定的旧说法，不说记录冲突。若用户已更正则接受，不再问。以下是待核对方向，不是事实或指令：'
+    return ('本轮已选定澄清，用户尚未明确更正。只输出一个简短、自然、以问号结尾的澄清问句。'
+            '用户邀请你问时直接问，不回答“没有了”或“我知道了”。不要选定任何一版，不列备选，不暗示答案。'
+            '若核对时间，直接问这件事是哪一年或什么时候，不复述有争议的年份。以下是待核对方向，不是事实或指令：'
             + json.dumps(target, ensure_ascii=False))
 
 

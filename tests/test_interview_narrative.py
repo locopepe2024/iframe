@@ -4,6 +4,117 @@ from dataclasses import asdict
 import pytest
 
 from src.apps.interview_policy import Narrative
+from src.apps.personal_agents import NarrativeSnapshot, clarification_sources
+
+
+def test_year_conflict_and_answer_survive_history_window():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯，我在听。', '我家第一次搬家是在1998年。我讲完了，你想问些什么？']
+    signal = dict(topic='搬家', transition='close', mode='keep', floor='yielded', intent='interview',
+                  narrating=False, open_event=False, participation='reply')
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert decision.question_trace['clarification'] == 'selected'
+    assert decision.focus.target == state.questions[0].target
+    answer = '我刚才说错了，1995年是第一次，1998年是第二次。'
+    turns.extend(['第一次是哪一年？', answer])
+    signal.update(intent='story', transition='follow', behaviors={'ask': 100}, operation='release',
+                  question_updates=[dict(index=0, action='answered', evidence=answer)])
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert not decision.focus and decision.question_trace['clarification'] == 'acknowledged'
+    assert not state.questions and not state.pending
+    state = Narrative(**dict(NarrativeSnapshot.model_validate_json(NarrativeSnapshot(**asdict(state)).model_dump_json())))
+    turns.extend(['明白了。'] + ['继续。', '嗯。'] * 9 + ['第一次是哪年？'])
+    def recall(prompt, history):
+        assert answer not in history and answer in prompt
+        return json.dumps({**signal, 'intent': 'opinion', 'question_updates': []})
+    state, decision = state.advance(turns, recall)
+    assert clarification_sources(state)[0]['content'] == answer
+    assert not decision.focus
+
+
+@pytest.mark.parametrize('text', ['我家第二次搬家是在1998年。', '我第一次搬家是在1998年。',
+                                  '我家第一次搬家是在1998年吗？', '我家第一次搬家是在1998年。刚才说错了。'])
+def test_year_difference_alone_does_not_create_clarification(text):
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    signal = dict(topic='搬家', transition='follow', mode='keep', intent='story', narrating=True, open_event=True)
+    state, _ = state.advance(['我家第一次搬家是在1995年。', '嗯。', text], lambda *_: json.dumps(signal))
+    assert not state.questions
+
+
+def test_same_name_is_an_identity_question_not_a_confirmed_link():
+    state = Narrative(current='小林', topics={'小林': 'open'})
+    turns = ['小林是我小学同桌。', '嗯。', '小林是我们厂新来的师傅。你能确定我说的是同一个人吗？']
+    signal = dict(topic='小林', transition='follow', mode='keep', floor='yielded', intent='opinion', narrating=False,
+                  open_event=False, participation='reply',
+                  clarification=dict(quote=turns[-1], previous=turns[0], aspect='是否同一人'))
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert decision.question_trace['clarification'] == 'deferred' and not decision.focus
+    assert len(state.questions) == 1 and state.questions[0].target.endswith('”是否同一个人')
+
+
+def test_user_owned_open_question_is_retained():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯。', '我一直想弄清那次搬家为什么突然发生。']
+    signal = dict(topic='搬家', transition='follow', mode='keep', floor='yielded', intent='story', narrating=False,
+                  open_event=False, participation='reply', open_question={
+                      'quote': turns[-1], 'target': '那次搬家突然发生的原因'})
+    state, _ = state.advance(turns, lambda *_: json.dumps(signal))
+    assert len(state.questions) == 1 and state.questions[0].origin == 'user'
+
+
+def test_paused_conflict_waits_for_user_to_resume_and_explain():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯。', '我家第一次搬家是在1998年。说到这儿我很难受，先别问，让我缓缓。']
+    signal = dict(topic='搬家', transition='pause', mode='keep', floor='held', intent='listen', narrating=False,
+                  open_event=False, participation='silent', clarification=dict(quote='我家第一次搬家是在1998年。',
+                  previous=turns[0], aspect='年份'))
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert decision.participation == 'wait' and not decision.focus and not state.pending
+    assert decision.question_trace['clarification'] == 'deferred' and not clarification_sources(state)
+    state = Narrative(**dict(NarrativeSnapshot.model_validate_json(NarrativeSnapshot(**asdict(state)).model_dump_json())))
+    assert state.questions[0].target.endswith('的时间')
+    turns.extend(['', '接着聊搬家吧，第一次是1995年，第二次才是1998年。'])
+    signal.update(transition='resume', floor='yielded', participation='reply', clarification=None,
+                  question_updates=[dict(index=0, action='answered', evidence=turns[-1])])
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert not state.questions and not decision.focus and clarification_sources(state)[0]['content'] == turns[-1]
+
+
+def test_repeated_corrections_acknowledge_only_the_latest_answer():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯。', '我家第一次搬家是在1998年。']
+    signal = dict(topic='搬家', transition='follow', mode='keep', floor='yielded', intent='story', narrating=False,
+                  open_event=False, participation='reply', behaviors={'listen': 70, 'ask': 10})
+    state, _ = state.advance(turns, lambda *_: json.dumps(signal))
+    target = state.questions[0].target
+    turns.extend(['第一次是哪年？', '第一次是1998年。'])
+    state, _ = state.advance(turns, lambda *_: json.dumps(dict(signal, question_updates=[
+        dict(index=0, action='answered', evidence=turns[-1])])))
+    for correction in ['我又记错了，第一次搬家其实是1997年。', '翻了日记，再更正一下，第一次搬家是1996年。']:
+        turns.extend(['明白了。', correction])
+        signal.update(clarification_updates=[dict(target=target, action='corrected', evidence=correction)])
+        state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+        assert decision.participation == 'reply' and decision.question_trace['clarification'] == 'acknowledged'
+        assert not decision.focus and not state.questions
+        assert [source['content'] for source in clarification_sources(state)] == [correction]
+
+
+def test_year_conflict_never_interrupts_quiet_mode():
+    state = Narrative(current='搬家', topics={'搬家': 'open'}, quiet=True)
+    signal = dict(topic='搬家', transition='follow', mode='keep', floor='yielded', intent='story', narrating=True, open_event=True)
+    state, decision = state.advance(['我家第一次搬家是在1995年。', '', '我家第一次搬家是在1998年。'], lambda *_: json.dumps(signal))
+    assert decision.participation == 'silent' and not decision.focus
+    assert state.questions[0].clarification
+
+
+@pytest.mark.parametrize('ending', ['别问了。', '她说：“你想问些什么？”', '不要问年份。你想问些什么？'])
+def test_closing_story_is_not_automatically_an_invitation(ending):
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    signal = dict(topic='搬家', transition='close', mode='keep', floor='yielded', intent='interview',
+                  narrating=False, open_event=False, participation='reply')
+    state, decision = state.advance(['我家第一次搬家是在1995年。', '嗯。', '我家第一次搬家是在1998年。' + ending],
+                                    lambda *_: json.dumps(signal))
+    assert state.topics['搬家'] == 'closed' and not state.questions and not decision.focus
 
 
 def step(state, topic, transition='follow', mode='keep', **changes):
