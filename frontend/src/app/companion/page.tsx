@@ -172,7 +172,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         if (stale()) return;
         const guidance = plan ? `${interview}\n本轮优先执行：${plan.guidance}\n不要从亲属称谓推断用户性别。相似经历不能当作同一次事件，未明确回指时只谈这一次。
 在允许回应的范围内，只有用户明确表示先前说错或要求替换才采用更正，未解的问题仍未解。先后提到不同地点、时间或人物不算改口，禁止按先后顺序选定任何一版，也不要假定是同一事件。若差异影响当前回答，允许提问时只简短核对两次说的是不是同一件事，否则保留不确定性。你先前的回答不是事实证据；若自己曾把推测说成事实，先承认并撤回该推断，只说明证据支持的范围，不另猜原因。\n` : "";
-        const temporaryHistory = chat.turns.slice(Math.max(plan?.chat_start ?? 0, chat.turns.length - 20)).flatMap(turn => [
+        const temporaryHistory = chat.turns.slice(Math.max(plan?.chat_start ?? 0, chat.turns.length - 8)).flatMap(turn => [
             {role:'user',content:`[临时会话时间: ${turn.created_at || '未知'}]\n${turn.question}`},
             {role:'assistant',content:`[临时会话时间: ${turn.created_at || '未知'}]\n${turn.reply}`},
         ]).filter(message=>message.content);
@@ -186,7 +186,10 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             {role:"user",content:text},
         ];
             const response = await authenticatedFetch(`${API_URL}/agent/tavern/chat`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages}),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
-            if (!response.ok) throw new Error();
+            if (!response.ok) {
+                const detail = await response.json().catch(() => null) as {detail?: string} | null;
+                throw new Error(detail?.detail || `对话服务失败（HTTP ${response.status}）`);
+            }
             const result = parsePerformance((await response.json()).reply,persona.name);
             if (owner !== getApiKeyIdentity()) return;
             if (result.speeches?.some(speech => speech.speaker !== persona.name)) throw new Error();
@@ -204,9 +207,9 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 if (owner === getApiKeyIdentity()) toast.error(error instanceof Error ? error.message : '回复未保存');
                 return;
             }
-        } catch { if (!stale()) {
+        } catch (error) { if (!stale()) {
             setQuestion(draft=>[text,draft].filter(Boolean).join('\n'));
-            toast.error("对话未完成，已保留输入，请重试。");
+            toast.error(error instanceof Error ? `${error.message} 已保留输入，请重试。` : "对话未完成，已保留输入，请重试。");
         } }
         finally { if (active.current === controller) { setInFlight(''); setBusy(false); active.current=null; } }
     }
