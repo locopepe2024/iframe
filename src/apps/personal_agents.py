@@ -190,6 +190,7 @@ from .decision_engine import CharacterContext, ClarificationAnswer, Intention, I
 
 class CompanionTurn(BaseModel):
     temperament: Temperament | None = None
+    created_at: str | None = Field(default=None, max_length=40)
     question: str = Field(min_length=1, max_length=4000)
     reply: str = Field(max_length=32000)
     emotion: str = Field(max_length=80)
@@ -418,22 +419,24 @@ def saved_rows(db, owner, agent):
         WHERE mem.owner=? AND mem.agent=? ORDER BY mem.rowid DESC''', (owner, agent))]
 
 
-def proposals(db, owner, agent):
+def proposal_result(db, owner, agent):
     row = db.execute('SELECT turns FROM companion_sessions WHERE owner=? AND agent=?', (owner, agent)).fetchone()
     if not row:
-        return []
+        return {'candidates': [], 'reason': 'no_history', 'scanned_turns': 0}
     saved = saved_rows(db, owner, agent)
     superseded = {(row[0], _memory_key(row[1])) for row in db.execute('''SELECT src.message,src.quote FROM personal_memory_sources src
         JOIN personal_memories mem ON mem.owner=src.owner AND mem.agent=src.agent AND mem.id=src.memory
         WHERE src.owner=? AND src.agent=? AND mem.revision>1''', (owner, agent))}
     turns = json.loads(row[0])
     items = []
+    matched = 0
     for index in reversed(range(len(turns))):
-        text = turns[index]['question']
+        text = str(turns[index].get('question', ''))
         for category, pattern in MEMORY_RULES:
             match = re.search(pattern, text)
             if not match:
                 continue
+            matched += 1
             quote = match.group(0).strip()[:300]
             if not quote or (str(index), _memory_key(quote)) in superseded or _duplicate_memory(saved, quote, quote):
                 continue
@@ -442,8 +445,13 @@ def proposals(db, owner, agent):
             items.append(dict(content=quote, category=category, source_session_id=agent,
                               source_message_id=str(index), source_quote=quote))
             if len(items) == 3:
-                return items
-    return items
+                return {'candidates': items, 'reason': 'candidates_found', 'scanned_turns': len(turns)}
+    reason = 'candidates_found' if items else ('no_match' if not matched else 'already_confirmed')
+    return {'candidates': items, 'reason': reason, 'scanned_turns': len(turns)}
+
+
+def proposals(db, owner, agent):
+    return proposal_result(db, owner, agent)['candidates']
 
 
 class MemoryRevision(MemoryText):
@@ -490,7 +498,7 @@ def routes(database):
     @router.post('/{agent}/memories/extract')
     def extract(agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
-            return {'candidates': proposals(db, owner, agent)}
+            return proposal_result(db, owner, agent)
 
     @router.put('/{agent}/memory-settings')
     def settings(enabled: bool, agent: str, owner=Depends(account)):

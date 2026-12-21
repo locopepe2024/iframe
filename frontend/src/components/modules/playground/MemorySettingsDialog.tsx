@@ -6,6 +6,7 @@ import { agentRequest } from '@/lib/api';
 
 type Memory = { id: string; content: string; source_quote: string; revision?: number };
 type Candidate = { content: string; category: string; source_session_id: string; source_message_id: string; source_quote: string };
+type ExtractionResult = { candidates: Candidate[]; reason?: 'candidates_found' | 'no_history' | 'no_match' | 'already_confirmed'; scanned_turns?: number; scanned_sessions?: number };
 
 type Scope = {id:string; name:string; enabled:boolean};
 type RevisionHistory = {
@@ -71,6 +72,7 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [extractionStatus, setExtractionStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const loadErrorLabel = t('memoryLoadFailed');
@@ -101,8 +103,13 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
   const extract = async () => {
     setBusy(true); setError('');
     try {
-      const result = await agentRequest<{ candidates: Candidate[] }>(prefix+'/memories/extract', 'POST');
+      const result = await agentRequest<ExtractionResult>(prefix+'/memories/extract', 'POST');
       setCandidates(result.candidates);
+      setExtractionStatus(result.candidates.length ? '' : result.reason === 'no_history'
+        ? t('memoryCandidatesNoHistory')
+        : result.reason === 'already_confirmed'
+          ? t('memoryCandidatesAlreadyConfirmed')
+          : t('memoryCandidatesNoMatch'));
     } catch { setError(t('memoryActionFailed')); }
     finally { setBusy(false); }
   };
@@ -137,6 +144,7 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
       </div>
       {selector}
       <p className="mt-2 text-xs leading-5 text-text-muted">{personal?'仅管理这位助理的记忆。关闭后保留已保存内容，近期对话仍会使用。':t('memorySettingsDescription')}</p>
+      <p className="mt-1 text-xs leading-5 text-text-muted">{t('memorySaveDescription')}</p>
       {personal && <form className="mt-3 flex gap-2" onSubmit={async event=>{
         event.preventDefault(); if (busy || !note.trim()) return;
         setBusy(true);setError('');
@@ -153,6 +161,7 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
           <h3 className="text-xs font-medium text-foreground">{t('confirmedMemories')}</h3>
           <button type="button" disabled={busy} onClick={() => { void extract(); }} className="min-h-9 rounded-lg border border-glass-border px-2 text-xs text-text-secondary hover:text-primary disabled:opacity-50">{t('extractMemoryCandidates')}</button>
         </div>
+        {extractionStatus && <p role="status" className="mb-2 rounded-lg bg-surface-inset p-2 text-xs leading-5 text-text-muted">{extractionStatus}</p>}
         {candidates.map(candidate => <div key={`${candidate.source_message_id}-${candidate.source_quote}`} className="mb-2 rounded-lg bg-surface-inset p-2 text-xs">
           <p>{candidate.content}</p><p className="mt-1 text-text-muted">{t('memorySource')}{candidate.source_quote}</p>
           <button type="button" disabled={busy} onClick={() => { void save(candidate); }} className="mt-2 min-h-8 rounded-md bg-primary/15 px-2 text-primary disabled:opacity-50">{t('confirmMemory')}</button>

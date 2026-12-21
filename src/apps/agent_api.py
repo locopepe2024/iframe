@@ -1396,6 +1396,9 @@ def extract_memories(ctx: UserContext = Depends(require_user_context)):
     with database() as db:
         rows = db.execute("SELECT id,payload FROM sessions WHERE owner=? ORDER BY CAST(json_extract(payload, '$.updated_at') AS REAL) DESC LIMIT 20", (ctx.owner_profile_id,)).fetchall()
         saved = db.execute("SELECT id,content,source_quote FROM agent_memories WHERE owner=?", (ctx.owner_profile_id,)).fetchall()
+    if not rows:
+        return {"candidates": [], "reason": "no_history", "scanned_sessions": 0}
+    matched = 0
     for row in rows:
         session = json.loads(row["payload"])
         for message in reversed(session.get("messages", [])[-30:]):
@@ -1404,11 +1407,14 @@ def extract_memories(ctx: UserContext = Depends(require_user_context)):
             for category, pattern in patterns:
                 match = re.search(pattern, text)
                 if match:
+                    matched += 1
                     quote = match.group(0).strip()
                     if not personal_agents._duplicate_memory(saved, quote) and not any(personal_agents._memory_key(item["content"]) == personal_agents._memory_key(quote) for item in candidates):
                         candidates.append({"content": quote, "category": category, "source_session_id": session["id"], "source_message_id": message["id"], "source_quote": quote})
-            if len(candidates) >= 3: return {"candidates": candidates}
-    return {"candidates": candidates}
+            if len(candidates) >= 3:
+                return {"candidates": candidates, "reason": "candidates_found", "scanned_sessions": len(rows)}
+    reason = "candidates_found" if candidates else ("no_match" if not matched else "already_confirmed")
+    return {"candidates": candidates, "reason": reason, "scanned_sessions": len(rows)}
 
 @router.post("/memories")
 def create_memory(body: MemoryCreate, ctx: UserContext = Depends(require_user_context)):

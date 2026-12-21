@@ -32,6 +32,9 @@ def test_instance_memory_lifecycle(tmp_path, monkeypatch):
     client = TestClient(app)
     assert client.get('/instances').json() == [{'id': 'default', 'name': '创作助理', 'enabled': True}]
     first, second = ['/instances/' + client.post('/instances', json={'name': '林笺'}).json()['id'] for index in range(2)]
+    empty = client.post('/instances', json={'name': '空白'}).json()['id']
+    empty_result = client.post('/instances/' + empty + '/memories/extract').json()
+    assert empty_result == {'candidates': [], 'reason': 'no_history', 'scanned_turns': 0}
     assert first != second
     snapshot = {'profile': {'name': '林笺', 'voice': 'voice-one'}, 'turns': [
         {'question': '放学去哪？', 'reply': '面馆', 'emotion': '开心'}], 'revision': 0}
@@ -101,11 +104,14 @@ def test_instance_memory_lifecycle(tmp_path, monkeypatch):
     assert client.get(second + '/recall').json() == []
     snapshot.update(revision=1, turns=[{'question':'我喜欢喝绿茶。','reply':'我喜欢咖啡。','emotion':'平静'}])
     assert client.put(first + '/companion', json=snapshot).is_success
-    proposed = client.post(first + '/memories/extract').json()['candidates']
+    extraction = client.post(first + '/memories/extract').json()
+    assert extraction['reason'] == 'candidates_found'
+    proposed = extraction['candidates']
     assert len(proposed) == 1 and '绿茶' in proposed[0]['source_quote']
     assert client.post(second + '/memories', json=proposed[0]).status_code == 422
     assert client.post(first + '/memories', json=proposed[0]).is_success
     assert client.post(first + '/memories', json=proposed[0]).status_code == 409
+    assert client.post(first + '/memories/extract').json()['reason'] == 'already_confirmed'
     entry = client.get(first + '/memories').json()[0]
     assert entry['source_quote'] == proposed[0]['source_quote']
     assert client.delete(first + '/memories/' + entry['id']).is_success
