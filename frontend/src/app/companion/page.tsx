@@ -42,6 +42,12 @@ type Session = Chat & {revision:number;last_submission_id?:string};
 type MemoryRef = {memory_id:string;source_agent:string;revision:number;source_type:string;purpose:string;content:string};
 type TurnRequest = {local_timezone:string;casual:boolean;submission_id:string; revision:number; question:string; expression_context:string; character:unknown};
 type TurnReceipt = {submission_id:string; revision:number; turn:Turn; narrative:Narrative};
+function ChatTime({value,pending=false}:{value?:string;pending?:boolean}) {
+    const date = value ? new Date(value) : null;
+    const style = 'block text-center text-sm text-text-secondary';
+    if (!date || !Number.isFinite(date.getTime())) return <span className={style}>{pending?'发送时间未知':'聊天日期未知'}</span>;
+    return <time className={style} dateTime={value}>{pending?'发送于 ':''}{date.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}</time>;
+}
 class EvidenceRejected extends Error {}
 class RevisionConflict extends Error {}
 class TurnRejected extends Error {}
@@ -204,6 +210,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
     const [question,setQuestion] = useState("");
     const [busy,setBusy] = useState(false);
     const [inFlight,setInFlight] = useState('');
+    const sentAt = useRef<string | undefined>(undefined);
     const active = useRef<AbortController|null>(null);
     const isWriter = chat.profile.background === writer.background;
     const running = useRef<TurnRequest|null>(null);
@@ -218,6 +225,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             setQuestion(stored.draft || '');
             if (stored.sent && stored.sent.revision === revision) {
                 running.current = stored.sent;
+                sentAt.current = stored.sentAt;
                 setInFlight(stored.sent.question);
                 setBusy(true);
                 setUncertain(true);
@@ -230,7 +238,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
     useEffect(()=>{
         if (!recoveryKey) return;
         try {
-            if (running.current || question) sessionStorage.setItem(recoveryKey,JSON.stringify({sent:running.current,draft:question}));
+            if (running.current || question) sessionStorage.setItem(recoveryKey,JSON.stringify({sent:running.current,sentAt:sentAt.current,draft:question}));
             else sessionStorage.removeItem(recoveryKey);
         } catch {}
     },[recoveryKey,question,inFlight,uncertain,busy]);
@@ -283,6 +291,12 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             return false;
         } finally { setStopping(false); }
     }
+    useEffect(()=>{
+        if (!uncertain || stopping || !inFlight) return;
+        const reconnect = ()=>void stopWaiting();
+        window.addEventListener('online',reconnect,{once:true});
+        return ()=>window.removeEventListener('online',reconnect);
+    },[uncertain,stopping,inFlight]);
     async function stopWaiting() {
         if (stopping) return;
         if (running.current) {
@@ -344,6 +358,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 expression_context:isWriter ? interview+"\n"+relationshipPrompt(chat.turns,persona.name,true,chat.turns.length) : "",
                 character:character && {...character,emotion:character.emotion || persona.mood}};
             running.current = sent;
+            sentAt.current = new Date().toISOString();
             try {
                 const receipt = await request<TurnReceipt>(owner,'/'+agent.id+'/companion/turn','POST',sent,AbortSignal.any([controller.signal,AbortSignal.timeout(120000)]));
                 if (!stale()) acceptReceipt(receipt,sent);
@@ -412,9 +427,9 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             </section>}
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto break-words" ref={pane} role="log">
                 {!chat.turns.length && <p>和{chat.profile.name}打个招呼吧。</p>}
-                {chat.turns.map((turn,index)=><article className="space-y-2" key={index}>{turn.created_at && <time dateTime={turn.created_at} className="block text-xs text-text-muted">{new Date(turn.created_at).toLocaleString()}</time>}<p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-xl bg-hover-bg p-3">{turn.question}</p>{turn.reply && <><p className="text-sm text-text-secondary">{chat.profile.name} · {turn.emotion}</p><p>{turn.reply}</p>
+                {chat.turns.map((turn,index)=><article className="space-y-2" key={index}><ChatTime value={turn.created_at}/><p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-xl bg-hover-bg p-3">{turn.question}</p>{turn.reply && <><p className="text-sm text-text-secondary">{chat.profile.name} · {turn.emotion}</p><p>{turn.reply}</p>
                     {chat.profile.voice && <button className="min-h-11" onClick={()=>void audio.speak(audio.stop(),turn.reply,chat.profile.voice,turn.emotion,()=>{})}>朗读</button>}</>}</article>)}
-                {inFlight && <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-xl bg-hover-bg p-3">{inFlight}</p>}
+                {inFlight && <article className="space-y-2"><ChatTime value={sentAt.current} pending/><p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-xl bg-hover-bg p-3">{inFlight}</p></article>}
                 {busy && <p role="status">{stopping ? '正在核对保存结果…' : uncertain ? '暂时无法确认是否已保存。恢复连接后请再次核对，未保存的内容会回到输入框。' : pending ? '正在保存…' : isWriter ? '在听…' : '正在回复…'}</p>}
             </div>
             {inFlight && !pending && <button type="button" className="min-h-11 shrink-0 self-start" disabled={stopping} onClick={stopWaiting}>{uncertain ? '再次核对保存结果' : '停止等待并取回输入'}</button>}

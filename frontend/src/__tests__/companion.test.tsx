@@ -108,6 +108,18 @@ it('keeps both drafts while offline and retries only the cancellation check', as
     expect(fetch.mock.calls[2][1]?.body).toBe(fetch.mock.calls[0][1]?.body);
 });
 
+it('shows pending time and reconciles once on reconnect without resending', async()=>{
+    const {fetch,input,send} = await writerRoom();
+    fetch.mockRejectedValueOnce(new Error('断线')).mockRejectedValueOnce(new Error('离线'))
+        .mockResolvedValueOnce(Response.json({cancelled:true}));
+    send('你在干嘛');
+    await screen.findByText('再次核对保存结果');
+    expect(screen.getByText(/^发送于 /).tagName).toBe('TIME');
+    fireEvent(window,new Event('online'));
+    await waitFor(()=>expect(input.value).toBe('你在干嘛'));
+    expect(fetch.mock.calls.map(([url])=>String(url).split('/').pop())).toEqual(['turn','cancel','cancel']);
+});
+
 it.each([410,422,409])('restores rejected input without another request for HTTP %s', async status=>{
     const {fetch,input,send} = await writerRoom();
     fetch.mockResolvedValueOnce(new Response(null,{status}));
@@ -134,6 +146,7 @@ it('submits only explicitly selected diary material after preview', async()=>{
     });
     send('给了');
     await screen.findByText('后来聊天了吗？');
+    expect(Array.from(screen.getByRole('log').querySelectorAll('time'),node=>node.dateTime)).toEqual(['2026-12-20T12:00:00','2026-12-21T12:00:00']);
     fireEvent.click(screen.getByText('整理成日记'));
     fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-12-21'}});
     expect(screen.queryByLabelText('我：我问她要微信')).toBeNull();
