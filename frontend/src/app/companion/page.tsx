@@ -51,6 +51,24 @@ async function request<T>(owner:string, path:string, method='GET', data?:unknown
     const response = await authenticatedFetch(API_URL+'/agent/instances'+path, {
         method, signal, headers:{'Content-Type':'application/json'}, body:data === undefined ? undefined : JSON.stringify(data),
     });
+    if (path.endsWith('/companion/turn') && response.status === 502) {
+        const detail = (await response.json().catch(()=>null))?.detail;
+        const reasons:Record<string,string> = {
+            '未能识别本轮话题':'助理没能识别这轮话题，请重试。',
+            '本轮回复格式无效':'助理回复格式异常，请重试。',
+            '云模型返回空回复':'云端模型返回了空回复，请重试。',
+            'uniart_auth_failed':'云端模型认证失败，请检查模型设置。',
+            '云模型请求失败，请检查当前账号的模型权限后重试':'云端模型请求失败，请检查模型权限。',
+            '本轮模型结果不完整':'话题分析未完成，请重试。',
+            '本轮回复不完整':'回复被截断，请重试。',
+            '日记草稿格式无效':'日记草稿格式异常，请重试。',
+            '日记草稿生成不完整':'日记草稿被截断，请缩短素材后重试。',
+            '记忆核验片段无效':'记忆片段核验失败，请重试。',
+        };
+        if (typeof detail==='string' && Object.prototype.hasOwnProperty.call(reasons,detail)) {
+            throw new TurnRejected(reasons[detail]);
+        }
+    }
     if (path.endsWith('/companion/turn') && response.status === 422) {
         throw new TurnRejected('输入、会话长度或写作素材超出限制，请缩短内容或新建会话。');
     }

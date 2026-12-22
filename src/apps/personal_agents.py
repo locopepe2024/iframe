@@ -251,6 +251,17 @@ class ExpressionRef(MemoryRef):
     content: str = Field(min_length=1, max_length=2000)
 
 
+def model_json_text(value):
+    if not isinstance(value, str):
+        raise ValueError('Expected model text')
+    text = value.strip().lstrip('\ufeff').strip()
+    if text.startswith('```') and text.endswith('```'):
+        text = text[3:-3].strip()
+        if text[:4].lower() == 'json':
+            text = text[4:].strip()
+    return text
+
+
 def turn_source_id(turn, index, role):
     text = turn['question'] if role == 'user' else turn['reply']
     source = json.dumps([index, turn.get('created_at'), role, text], ensure_ascii=False)
@@ -409,7 +420,7 @@ def verify_memory_reply(ctx, turn, sources):
     result = tavern_chat(TavernRequest(messages=[{'role': 'system', 'content': prompt},
         {'role': 'user', 'content': json.dumps({'reply': turn.reply, 'sources': sources}, ensure_ascii=False)}]), ctx)
     try:
-        parts = json.loads(result['reply'])
+        parts = json.loads(model_json_text(result['reply']))
     except (ValueError, TypeError, KeyError):
         parts = None
     if result.get('finish_reason') not in (None, 'stop') or not isinstance(parts, list) or not parts:
@@ -744,7 +755,7 @@ def routes(database):
             result = tavern_chat(TavernRequest(messages=messages), ctx)
             if result.get('finish_reason') not in (None, 'stop'):
                 raise HTTPException(502, '本轮模型结果不完整')
-            return result['reply']
+            return model_json_text(result['reply'])
 
         try:
             updated, decision = state.advance([*turns, body.question], complete, session['profile'].get('personality', ''), body.character, memories=memories)
@@ -851,7 +862,7 @@ def routes(database):
             if result.get('finish_reason') not in (None, 'stop'):
                 raise HTTPException(502, '日记草稿生成不完整')
             try:
-                draft = json.loads(result['reply'])
+                draft = json.loads(model_json_text(result['reply']))
                 line = draft['line']
                 if not isinstance(line, str) or not line.strip() or len(line) > 32000:
                     raise ValueError
@@ -1103,13 +1114,21 @@ def routes(database):
         effective = body.model_copy(update={'generate_reply': True, 'generate_draft': True})
         if body.casual:
             effective.expression_context = '日常陪伴，不主动采访，不使用采访提纲或连续追问；用户主动请你整理时才写稿。'
-        planned = plan(agent, effective, ctx)
+        try:
+            planned = plan(agent, effective, ctx)
+        except HTTPException as error:
+            if error.status_code == 502:
+                import logging
+                logging.getLogger(__name__).warning('companion turn failed: %s', error.detail if error.detail in (
+                    '未能识别本轮话题', '本轮模型结果不完整', '本轮回复不完整', '云模型返回空回复',
+                    '日记草稿格式无效', '日记草稿生成不完整') else 'provider or evidence')
+            raise
         participation = planned['participation']
         reply = ''
         emotion = session['profile'].get('mood') or '平静'
         if participation == 'reply':
             try:
-                output = planned['draft_reply'] if planned['project_draft'] else json.loads(planned['generated_reply'])
+                output = planned['draft_reply'] if planned['project_draft'] else json.loads(model_json_text(planned['generated_reply']))
                 reply = output['line']
                 emotion = output.get('emotion') or emotion
                 if (not isinstance(reply, str) or not reply.strip() or len(reply) > 32000

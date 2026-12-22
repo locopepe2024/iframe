@@ -275,6 +275,11 @@ def check_draft_generation(client, monkeypatch, agent_api):
     assert client.post(target + '/turn', json=running).status_code == 410
     assert client.get(target).json()['revision'] == 1
     monkeypatch.setattr(agent_api, 'tavern_chat', conversation)
+    def fenced_model(body, ctx):
+        result = conversation(body, ctx)
+        return {**result, 'reply': '```JSON\n' + result['reply'] + '\n```'}
+
+    monkeypatch.setattr(agent_api, 'tavern_chat', fenced_model)
     result = client.post(target + '/turn', json=request)
     assert client.post(target + '/turn/cancel', json=request).json() == {'cancelled': False}
     assert result.is_success, result.text

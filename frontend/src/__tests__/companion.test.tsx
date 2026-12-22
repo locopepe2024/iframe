@@ -149,3 +149,11 @@ it('submits only explicitly selected diary material after preview', async()=>{
     await screen.findByDisplayValue('她给了我微信。');
     expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toMatchObject({messages:[2,1],note:'日期记不清'});
 });
+
+it('restores text after a confirmed model failure without cancelling or resending', async()=>{
+    const {fetch,input,send} = await writerRoom();
+    fetch.mockResolvedValueOnce(Response.json({detail:'本轮回复格式无效'},{status:502}));
+    send('今天过得怎么样？');
+    await waitFor(()=>expect(input.value).toBe('今天过得怎么样？'));
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
