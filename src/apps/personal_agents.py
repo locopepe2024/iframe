@@ -1172,7 +1172,20 @@ def routes(database):
                        'generated_reply': json.dumps({'line': recalled, 'emotion': '平静'}, ensure_ascii=False)}
         else:
             try:
-                planned = plan(agent, effective, ctx)
+                if session['profile'].get('name', '').strip() == '小七':
+                    from .studio_access import reset_studio_script_model, set_studio_script_model
+                    from .comic_gen.api import _script_model_for_request
+
+                    selected = _script_model_for_request(ctx, None) or ''
+                    provider = selected.partition('/')[0]
+                    prefix = provider + '/' if provider in ('uniart', 'greena') else ''
+                    token = set_studio_script_model(prefix + 'gpt-6-astra')
+                    try:
+                        planned = plan(agent, effective, ctx)
+                    finally:
+                        reset_studio_script_model(token)
+                else:
+                    planned = plan(agent, effective, ctx)
             except HTTPException as error:
                 if error.status_code == 502:
                     import logging
