@@ -262,6 +262,42 @@ def model_json_text(value):
     return text
 
 
+def dated_recall(question, turns, state, timezone_name, now):
+    import re
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    query = re.sub(r'[\s，,。？?！!]+', '', question)
+    match = re.fullmatch(r'(?:我们|咱们)?(昨天|今天|前天)(?:我们|咱们)?(?:都)?聊(?:了|过|了些|过些)?(?:什么|啥|哪些话题)(?:呢|啊|呀)?', query)
+    if not match:
+        return None
+    try:
+        local = ZoneInfo(timezone_name)
+    except (ValueError, ZoneInfoNotFoundError):
+        local = timezone(timedelta(hours=8))
+    target = now.astimezone(local).date() - timedelta(days={'今天': 0, '昨天': 1, '前天': 2}[match[1]])
+    label = target.isoformat()
+    if state.quiet or any(status in ('blocked', 'paused', 'closed') for status in state.topics.values()):
+        return f'{label} 的聊天涉及暂停或不再回顾的话题，我先不展开。'
+    start = max(state.history_start, state.project.chat_start if state.project else 0)
+    if state.project and state.project.paused:
+        return '这段整理已暂停，我先不回顾其中的内容。'
+    excerpts = []
+    for turn in turns[start:]:
+        try:
+            timestamp = datetime.fromisoformat(turn.get('created_at') or '')
+            if timestamp.tzinfo is None or timestamp.astimezone(local).date() != target:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
+        text = turn['question'].strip()
+        if text:
+            excerpts.append(f'{timestamp.astimezone(local):%H:%M} 你说：“{text[:160]}”' + ('（节选）' if len(text) > 160 else ''))
+    if not excerpts:
+        return f'在当前可回顾的对话里，我没找到能确认是 {label} 的聊天记录。'
+    return f'{label} 你发过这些消息（共 {len(excerpts)} 条，最多列出最后 8 条）：\n' + '\n'.join(excerpts[-8:])
+
+
 def turn_source_id(turn, index, role):
     text = turn['question'] if role == 'user' else turn['reply']
     source = json.dumps([index, turn.get('created_at'), role, text], ensure_ascii=False)
@@ -452,6 +488,7 @@ class DiarySelection(BaseModel):
 
 
 class ExecuteTurn(NarrativeRequest):
+    local_timezone: str = Field(default="Asia/Hong_Kong", max_length=80)
     casual: bool = False
     submission_id: str = Field(min_length=1, max_length=80)
 
@@ -1114,15 +1151,35 @@ def routes(database):
         effective = body.model_copy(update={'generate_reply': True, 'generate_draft': True})
         if body.casual:
             effective.expression_context = '日常陪伴，不主动采访，不使用采访提纲或连续追问；用户主动请你整理时才写稿。'
-        try:
-            planned = plan(agent, effective, ctx)
-        except HTTPException as error:
-            if error.status_code == 502:
-                import logging
-                logging.getLogger(__name__).warning('companion turn failed: %s', error.detail if error.detail in (
-                    '未能识别本轮话题', '本轮模型结果不完整', '本轮回复不完整', '云模型返回空回复',
-                    '日记草稿格式无效', '日记草稿生成不完整') else 'provider or evidence')
-            raise
+        from .interview_policy import Narrative
+
+        snapshot = NarrativeSnapshot.model_validate(session.get('narrative') or {})
+        recalled = dated_recall(body.question, session['turns'], Narrative(**dict(snapshot)),
+                                body.local_timezone, datetime.fromisoformat(started))
+        if recalled is not None:
+            with connection(owner, agent) as db:
+                db.execute('BEGIN IMMEDIATE')
+                check_cancelled(db, owner, agent, body)
+                current = db.execute('SELECT revision FROM companion_sessions WHERE owner=? AND agent=?',
+                                     (owner, agent)).fetchone()
+                if not current or current[0] != body.revision:
+                    raise HTTPException(409, '请重新打开助理')
+                db.execute('INSERT OR IGNORE INTO companion_memory_plans VALUES (?,?,?,?,?)',
+                           (owner, agent, body.revision, sha256(body.question.encode()).hexdigest(),
+                            evidence_key([], snapshot)))
+            planned = {'participation': 'reply', 'project_draft': False, 'memory_evidence': [],
+                       'narrative': snapshot.model_dump(exclude_none=True),
+                       'generated_reply': json.dumps({'line': recalled, 'emotion': '平静'}, ensure_ascii=False)}
+        else:
+            try:
+                planned = plan(agent, effective, ctx)
+            except HTTPException as error:
+                if error.status_code == 502:
+                    import logging
+                    logging.getLogger(__name__).warning('companion turn failed: %s', error.detail if error.detail in (
+                        '未能识别本轮话题', '本轮模型结果不完整', '本轮回复不完整', '云模型返回空回复',
+                        '日记草稿格式无效', '日记草稿生成不完整') else 'provider or evidence')
+                raise
         participation = planned['participation']
         reply = ''
         emotion = session['profile'].get('mood') or '平静'

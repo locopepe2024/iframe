@@ -40,7 +40,7 @@ export default function Companion() {
 type Assistant = {id:string; name:string; enabled:boolean};
 type Session = Chat & {revision:number;last_submission_id?:string};
 type MemoryRef = {memory_id:string;source_agent:string;revision:number;source_type:string;purpose:string;content:string};
-type TurnRequest = {casual:boolean;submission_id:string; revision:number; question:string; expression_context:string; character:unknown};
+type TurnRequest = {local_timezone:string;casual:boolean;submission_id:string; revision:number; question:string; expression_context:string; character:unknown};
 type TurnReceipt = {submission_id:string; revision:number; turn:Turn; narrative:Narrative};
 class EvidenceRejected extends Error {}
 class RevisionConflict extends Error {}
@@ -340,7 +340,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         try {
         const character = isWriter ? characterState(chat.turns, persona.name, true) : undefined;
         if (revision > 0) {
-            const sent = {casual:!isWriter,submission_id:crypto.randomUUID(),revision,question:text,
+            const sent = {local_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,casual:!isWriter,submission_id:crypto.randomUUID(),revision,question:text,
                 expression_context:isWriter ? interview+"\n"+relationshipPrompt(chat.turns,persona.name,true,chat.turns.length) : "",
                 character:character && {...character,emotion:character.emotion || persona.mood}};
             running.current = sent;

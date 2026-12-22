@@ -52,6 +52,25 @@ def test_repeated_short_answers_keep_distinct_sources_as_history_moves():
     assert revised[4] == second
 
 
+def test_local_recall_day_boundaries_and_visibility():
+    from datetime import datetime
+    from src.apps.interview_policy import Narrative
+
+    now = datetime.fromisoformat('2026-12-22T16:08:00+00:00')
+    turns = [{'question': '前天的事', 'created_at': '2026-12-21T15:59:59Z'},
+             {'question': '我去了图书馆', 'created_at': '2026-12-21T16:00:00Z', 'reply': '你借了书吗？'},
+             {'question': '今天的事', 'created_at': '2026-12-22T16:00:00Z'},
+             {'question': '日期未知'}]
+    def recall(state):
+        return personal_agents.dated_recall('昨天我们聊了什么？', turns, state, 'Asia/Hong_Kong', now)
+
+    answer = recall(Narrative())
+    assert '2026-12-22' in answer and '图书馆' in answer
+    assert not any(word in answer for word in ('借了书', '前天的事', '今天的事', '日期未知'))
+    assert '没找到' in recall(Narrative(history_start=2))
+    assert '图书馆' not in recall(Narrative(topics={'阅读': 'blocked'}))
+
+
 def test_instance_memory_lifecycle(tmp_path, monkeypatch):
     @contextmanager
     def database():
@@ -312,6 +331,20 @@ def check_draft_generation(client, monkeypatch, agent_api):
     assert client.post(path + '/diary', json={**selection, 'messages': [1]}).status_code == 422
     assert client.post(path + '/diary', json={**selection, 'messages': [40]}).status_code == 412
     assert client.get(path).json()['revision'] == 1
+
+    from datetime import datetime, timedelta, timezone
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    diary_agent = client.post('/instances', json={'name': '回顾'}).json()['id']
+    dated_path = '/instances/' + diary_agent + '/companion'
+    seed = {**session, 'turns': [{**session['turns'][0], 'created_at': yesterday}]}
+    assert client.put(dated_path, json=seed).is_success
+    monkeypatch.setattr(agent_api, 'tavern_chat', lambda *_: pytest.fail('日期查询不应调用云端模型'))
+    query = {'revision': 1, 'question': '昨天我们聊了什么？', 'submission_id': 'recall-test', 'local_timezone': 'UTC'}
+    answer = client.post(dated_path + '/turn', json=query)
+    assert answer.is_success, answer.text
+    assert '我问她要微信' in answer.json()['turn']['reply']
+    assert client.post(dated_path + '/turn', json=query).json() == answer.json()
+    assert len(client.get(dated_path).json()['turns']) == 2
 
     def concurrent_model(body, ctx):
         if '第一人称正文' in body.messages[0].content:
