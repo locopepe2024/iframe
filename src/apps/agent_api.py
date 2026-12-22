@@ -1240,14 +1240,26 @@ def tavern_chat(body: TavernRequest, ctx: UserContext = Depends(require_user_con
     messages = [message.model_dump() for message in body.messages]
     try:
         with OpenAI(api_key=config["api_key"], base_url=config["base_url"], timeout=80, max_retries=0) as client:
-            response = client.chat.completions.create(model=model, messages=messages, max_tokens=512)
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=4096)
     except AuthenticationError:
         raise HTTPException(502, "uniart_auth_failed") from None
     except APIError:
         raise HTTPException(502, "云模型请求失败，请检查当前账号的模型权限后重试") from None
-    if not response.choices or not response.choices[0].message.content:
+    choice = response.choices[0] if response.choices else None
+    content = getattr(getattr(choice, 'message', None), 'content', None)
+    if not isinstance(content, str) or not content.strip():
+        import logging
+        reason = getattr(choice, 'finish_reason', None)
+        usage = getattr(response, 'usage', None)
+        details = getattr(usage, 'completion_tokens_details', None)
+        logging.getLogger(__name__).warning(
+            'Empty chat completion: choices=%d finish=%s completion_tokens=%s reasoning_tokens=%s',
+            len(response.choices or []), reason if reason in ('stop', 'length', 'content_filter', 'tool_calls') else 'unknown',
+            getattr(usage, 'completion_tokens', None), getattr(details, 'reasoning_tokens', None))
+        if reason == 'length':
+            raise HTTPException(502, '本轮回复不完整')
         raise HTTPException(502, "云模型返回空回复")
-    return {"reply": response.choices[0].message.content.strip(), "model": response.model,
+    return {"reply": content.strip(), "model": response.model,
             "finish_reason": getattr(response.choices[0], "finish_reason", None),
             "usage": response.usage.model_dump() if response.usage else None}
 
