@@ -299,6 +299,12 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
     const [editing,setEditing] = useState(!profile.name);
     const [question,setQuestion] = useState("");
     const [voiceDraft,setVoiceDraft] = useState(false);
+    const queuedVoice = useRef<{text:string;live:()=>boolean;expectedRevision:number}|null>(null);
+    const [waitingVoice,setWaitingVoice] = useState('');
+    function retainVoice(text:string) {
+        setQuestion(draft=>[draft,text].filter(Boolean).join('\n'));
+        setVoiceDraft(true);
+    }
     useEffect(()=>{ if (!question) setVoiceDraft(false); },[question]);
     const [needsSync,setNeedsSync] = useState(false);
     const [syncing,setSyncing] = useState(false);
@@ -332,10 +338,11 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
     useEffect(()=>{
         if (!recoveryKey) return;
         try {
-            if (running.current || question) sessionStorage.setItem(recoveryKey,JSON.stringify({sent:running.current,sentAt:sentAt.current,draft:question}));
+            const draft = [question,waitingVoice].filter(Boolean).join('\n');
+            if (running.current || draft) sessionStorage.setItem(recoveryKey,JSON.stringify({sent:running.current,sentAt:sentAt.current,draft}));
             else sessionStorage.removeItem(recoveryKey);
         } catch {}
-    },[recoveryKey,question,inFlight,uncertain,busy]);
+    },[recoveryKey,question,waitingVoice,inFlight,uncertain,busy]);
     const canAppend = isWriter && !!inFlight && !pending && !stopping && !uncertain;
     useEffect(()=>()=>active.current?.abort(),[]);
     const [voices,setVoices] = useState<Awaited<ReturnType<typeof api.getVoices>>>([]);
@@ -449,6 +456,17 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             toast.error('同步失败，输入已保留，请再次同步。');
         } finally { setSyncing(false); }
     }
+    useEffect(()=>{
+        const queued = queuedVoice.current;
+        if (!queued || busy || active.current) return;
+        queuedVoice.current = null;
+        setWaitingVoice('');
+        if (revision!==queued.expectedRevision || !queued.live() || !agent || pending || uncertain || needsSync || syncing || queued.text.length>4000) {
+            retainVoice(queued.text);
+            return;
+        }
+        void send(queued.text,queued.live);
+    });
     async function send(transcript?:string, live?:()=>boolean) {
         if (needsSync || syncing) return;
         const message = (transcript ?? question).trim();
@@ -476,7 +494,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 const receipt = await request<TurnReceipt>(owner,'/'+agent.id+'/companion/turn','POST',sent,AbortSignal.any([controller.signal,AbortSignal.timeout(120000)]));
                 if (!stale()) {
                     acceptReceipt(receipt,sent);
-                    if (live?.() && voice && receipt.turn.reply) void audio.speak(audio.stop(),receipt.turn.reply,voice,receipt.turn.emotion,()=>{});
+                    if (!queuedVoice.current && live?.() && voice && receipt.turn.reply) void audio.speak(audio.stop(),receipt.turn.reply,voice,receipt.turn.emotion,()=>{});
                 }
             } catch (error) {
                 if (stale()) return;
@@ -561,12 +579,17 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             {agent && revision>0 && !memoryOpen && !needsSync && <VoiceBar key={agent.id} owner={owner} agent={agent.id} interrupt={()=>audio.stop()} receive={(text,live)=>{
                 if (audio.element.current && !audio.element.current.paused && /^(嗯+|哦+|对对|是的)[。！]?$/.test(text.trim())) return;
                 audio.stop();
-                if (busy || pending || active.current || question) {
-                    setQuestion(draft=>[draft,text].filter(Boolean).join('\n'));
-                    setVoiceDraft(true);
-                } else void send(text,live);
+                if (!text.trim()) return;
+                if (pending || uncertain || stopping || syncing) return retainVoice(text);
+                const previous = queuedVoice.current;
+                if (previous && !previous.live()) retainVoice(previous.text);
+                const next = [previous?.live() ? previous.text : '',text.trim()].filter(Boolean).join('\n');
+                const expectedRevision = running.current ? running.current.revision+1 : revision;
+                queuedVoice.current = {text:next,live,expectedRevision};
+                setWaitingVoice(next);
             }}/>}
             {audio.status && <p role="status">{audio.status}</p>}
+            {waitingVoice && <p role="status" className="shrink-0 truncate text-sm text-text-secondary">语音等待发送：{waitingVoice}</p>}
             {voiceDraft && question && <p role="status" className="shrink-0 text-sm text-text-secondary">转写已加入草稿，确认后发送</p>}
             {audio.clip && <audio ref={audio.element} aria-label="伴侣对白" controls src={audio.clip.url} onPlaying={()=>audio.clip?.report("playing")} onEnded={()=>audio.clip?.report("completed")} onError={()=>audio.clip?.report("failed")} />}
             <form className="flex shrink-0 items-end gap-2" onSubmit={event=>{event.preventDefault();void send();}}><textarea className={input} aria-label="消息" placeholder="聊点什么…" disabled={stopping || (!isWriter && (busy || !!pending))} maxLength={4000} value={question} onChange={event=>setQuestion(event.target.value)}/><button className="min-h-11 shrink-0 rounded-lg bg-primary px-4" disabled={needsSync || syncing || (busy && !canAppend) || !!pending || !question.trim()}>发送</button></form>
