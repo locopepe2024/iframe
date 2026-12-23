@@ -299,10 +299,14 @@ def check_draft_generation(client, monkeypatch, agent_api):
         return {**result, 'reply': '```JSON\n' + result['reply'] + '\n```'}
 
     monkeypatch.setattr(agent_api, 'tavern_chat', fenced_model)
+    from src.apps.cognitive_tools import RelationshipSignal
+    signal = RelationshipSignal(kind='respect', reason='尊重你的决定')
+    monkeypatch.setattr('src.apps.interview_policy.appraise', lambda *_: signal)
     result = client.post(target + '/turn', json=request)
     assert client.post(target + '/turn/cancel', json=request).json() == {'cancelled': False}
     assert result.is_success, result.text
     assert result.json()['turn']['reply'] == '你说给了。'
+    assert result.json()['turn']['relationship'] == signal.model_dump()
     assert result.json()['revision'] == 2
     monkeypatch.setattr(agent_api, 'tavern_chat', lambda *_: pytest.fail('重复生成'))
     assert client.post(target + '/turn', json=request).json() == result.json()
@@ -310,6 +314,7 @@ def check_draft_generation(client, monkeypatch, agent_api):
     restored = client.get(target).json()
     assert len(restored['turns']) == 3
     assert restored['last_submission_id'] == request['submission_id']
+    assert restored['turns'][-1]['relationship'] == signal.model_dump()
     assert '_last_save' not in restored['profile']
     monkeypatch.setattr(agent_api, 'tavern_chat', model)
     diary = client.post(target + '/turn', json={'question': '写日记', 'revision': 2, 'submission_id': 'draft-2'})

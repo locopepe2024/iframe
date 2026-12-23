@@ -936,7 +936,8 @@ def routes(database):
                         evidence_key(refs, snapshot)))
         return {'narrative': snapshot.model_dump(exclude_none=True), 'guidance': guidance,
                 'memory_evidence': selected,
-                'relationship': decision.relationship, 'project_draft': decision.intent == 'draft',
+                'relationship': decision.relationship.model_dump() if decision.relationship is not None else None,
+                'project_draft': decision.intent == 'draft',
                 'chat_start': chat_start, 'draft_messages': draft_messages if draft_reply is None else [],
                 'draft_reply': draft_reply, 'generated_reply': generated_reply,
                 'decision_trace': {'scores': decision.scores, 'behavior': 'ask' if decision.question_trace.get('clarification') == 'selected' else decision.behavior,
