@@ -197,7 +197,8 @@ function DiaryPicker({chat,generate,close}:{chat:Chat;generate:(messages:number[
 
 function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;receive:(text:string,live:()=>boolean)=>void;interrupt:()=>void}) {
     const path = `/${agent}/companion/voice-`;
-    const [available,setAvailable] = useState(false);
+    const [availability,setAvailability] = useState<'checking'|'ready'|'unavailable'|'failed'>('checking');
+    const [attempt,setAttempt] = useState(0);
     const [stunUrl,setStunUrl] = useState<string>();
     const [state,setState] = useState<'text'|'connecting'|'live'|'muted'>('text');
     const end = useRef<null|(()=>void)>(null);
@@ -206,13 +207,23 @@ function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;rec
     useEffect(()=>{latest.current={receive,interrupt};});
     useEffect(()=>{
         const controller = new AbortController();
-        void request<{cloud:boolean;stun_url?:string}>(owner,path+'capability','GET',undefined,controller.signal)
-            .then(result=>{if (!controller.signal.aborted) {setStunUrl(result.stun_url);setAvailable(result.cloud);}}).catch(()=>{});
+        setAvailability('checking');
+        void request<{cloud:boolean;stun_url?:string}>(owner,path+'capability','GET',undefined,AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]))
+            .then(result=>{
+                if (controller.signal.aborted) return;
+                if (typeof result.cloud !== 'boolean') throw new Error();
+                setStunUrl(result.stun_url);
+                setAvailability(result.cloud ? 'ready' : 'unavailable');
+            }).catch(()=>{if (!controller.signal.aborted) setAvailability('failed');});
         const leave = ()=>end.current?.();
         window.addEventListener('pagehide',leave);
         return ()=>{controller.abort();window.removeEventListener('pagehide',leave);leave();};
-    },[owner,path]);
-    if (!available) return null;
+    },[owner,path,attempt]);
+    if (availability !== 'ready') return <div className="flex shrink-0 flex-wrap items-center gap-x-3 text-sm">
+        <span>文字＋语音 · 云端</span>
+        <span role="status">{availability==='checking'?'检查中…':availability==='failed'?'检查失败':'当前账户暂不可用'}</span>
+        {availability!=='checking' && <button type="button" className="min-h-11" onClick={()=>setAttempt(value=>value+1)}>重新检查</button>}
+    </div>;
     async function start() {
         if (end.current || !window.confirm('允许本次通话将麦克风原声上传至云端识别吗？转写将自动发送并保存到对话，不会自动写入长期记忆。挂断后停止上传。')) return;
         const capture = createVoiceCapture();
