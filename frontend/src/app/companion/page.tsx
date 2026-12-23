@@ -298,6 +298,8 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
     const [diary,setDiary] = useState(false);
     const [editing,setEditing] = useState(!profile.name);
     const [question,setQuestion] = useState("");
+    const [voiceDraft,setVoiceDraft] = useState(false);
+    useEffect(()=>{ if (!question) setVoiceDraft(false); },[question]);
     const [needsSync,setNeedsSync] = useState(false);
     const [syncing,setSyncing] = useState(false);
     const [busy,setBusy] = useState(false);
@@ -561,10 +563,11 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 audio.stop();
                 if (busy || pending || active.current || question) {
                     setQuestion(draft=>[draft,text].filter(Boolean).join('\n'));
-                    toast.error('转写已放入输入框，请确认后发送。');
+                    setVoiceDraft(true);
                 } else void send(text,live);
             }}/>}
             {audio.status && <p role="status">{audio.status}</p>}
+            {voiceDraft && question && <p role="status" className="shrink-0 text-sm text-text-secondary">转写已加入草稿，确认后发送</p>}
             {audio.clip && <audio ref={audio.element} aria-label="伴侣对白" controls src={audio.clip.url} onPlaying={()=>audio.clip?.report("playing")} onEnded={()=>audio.clip?.report("completed")} onError={()=>audio.clip?.report("failed")} />}
             <form className="flex shrink-0 items-end gap-2" onSubmit={event=>{event.preventDefault();void send();}}><textarea className={input} aria-label="消息" placeholder="聊点什么…" disabled={stopping || (!isWriter && (busy || !!pending))} maxLength={4000} value={question} onChange={event=>setQuestion(event.target.value)}/><button className="min-h-11 shrink-0 rounded-lg bg-primary px-4" disabled={needsSync || syncing || (busy && !canAppend) || !!pending || !question.trim()}>发送</button></form>
         </>}
