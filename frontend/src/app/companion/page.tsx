@@ -352,7 +352,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         setBusy(true);
         const {voice,...persona} = chat.profile;
         try {
-        const character = isWriter ? characterState(chat.turns, persona.name, true) : undefined;
+        const character = characterState(chat.turns, persona.name, true);
         if (revision > 0) {
             const sent = {local_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,casual:!isWriter,submission_id:crypto.randomUUID(),revision,question:text,
                 expression_context:isWriter ? interview+"\n"+relationshipPrompt(chat.turns,persona.name,true,chat.turns.length) : "",

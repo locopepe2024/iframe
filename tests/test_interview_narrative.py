@@ -7,6 +7,31 @@ from src.apps.interview_policy import Narrative
 from src.apps.personal_agents import NarrativeSnapshot, clarification_sources
 
 
+def test_listen_across_refresh_until_speaker_hands_back_floor():
+    signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='story',
+                  narrating=True, open_event=True, participation='reply', awaiting_finish=False)
+    state, decision = Narrative().advance(['先听我讲完，别问。'], lambda *_: json.dumps(signal))
+    assert state.awaiting_finish and decision.participation == 'wait'
+    state = Narrative(**dict(NarrativeSnapshot(**asdict(state))))
+    for text in ['台下的人先唱了起来，我就跟着唱完了。', '他说：“我讲完了。”', '如果我说完了，你就可以问。']:
+        state, decision = state.advance([text], lambda *_: json.dumps(dict(signal, transition='close')))
+        assert state.awaiting_finish and decision.participation == 'wait'
+    state, decision = state.advance(['讲完啦。你听到这儿有什么感觉？'], lambda *_: json.dumps(dict(signal, intent='opinion')))
+    assert not state.awaiting_finish and decision.participation == 'reply'
+
+
+def test_optional_listen_leaves_room_after_one_response():
+    signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='story', operation='keep',
+                  narrating=True, open_event=True, participation='reply', behaviors={'listen': 95})
+    turns = ['今天想跟你聊聊第一次登台。']
+    state, decision = Narrative().advance(turns, lambda *_: json.dumps(signal))
+    assert decision.turn_reason == 'light_reply' and '不追问' in state.guidance(decision, {})
+    turns.extend(['好啊，我听着。', '麦克风没声了。'])
+    assert state.advance(turns, lambda *_: json.dumps(signal))[1].participation == 'silent'
+    for floor in ('held', 'uncertain'):
+        assert Narrative().advance(turns, lambda *_: json.dumps(dict(signal, floor=floor)))[1].participation == 'wait'
+
+
 def test_year_conflict_and_answer_survive_history_window():
     state = Narrative(current='搬家', topics={'搬家': 'open'})
     turns = ['我家第一次搬家是在1995年。', '嗯，我在听。', '我家第一次搬家是在1998年。我讲完了，你想问些什么？']

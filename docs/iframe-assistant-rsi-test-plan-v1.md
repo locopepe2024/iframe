@@ -1,5 +1,7 @@
 # iFrame 助理 RSI 文字交互测试计划 v1
 
+情绪与生成实验见 [小七情绪管理与回复生成 v1](iframe-emotion-management-generation-v1.md)。按五轮对照验证心境连续性，单轮标签分布不作为通过条件。
+
 2026-12-21 · 基于 `iframe-assistant-rsi-v1.md` 与 Talking 双工架构评审整理
 
 ## 0. 测试目标

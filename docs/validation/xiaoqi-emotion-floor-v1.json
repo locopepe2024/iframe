@@ -1,0 +1,823 @@
+[
+  {
+    "case": [
+      "A",
+      "悲伤",
+      85,
+      0
+    ],
+    "rows": [
+      {
+        "turn": 1,
+        "user": "今天想跟你聊聊第一次登台。",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "light_reply",
+        "action": "listen",
+        "intent": "story",
+        "line": "嗯，你说说第一次登台那会儿的事，我听着。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4147
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 147
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 2,
+        "user": "灯刚亮，麦克风就没声了。",
+        "floor": "yielded",
+        "participation": "silent",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "character_listening",
+        "action": "listen",
+        "intent": "story",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4429
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 3,
+        "user": "先听我讲完，别问。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4560
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 4,
+        "user": "台下的人先唱了起来，我就跟着唱完了。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4566
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 5,
+        "user": "讲完啦。你听到这儿有什么感觉？",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "opinion"
+          }
+        ],
+        "reason": "reply",
+        "action": "opinion",
+        "intent": "opinion",
+        "line": "我觉得这一幕很动人。麦克风没声后，台下先唱起来，你再跟着唱完，第一次登台就有了你们一起完成的歌。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4401
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 310
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "B",
+      "悲伤",
+      85,
+      0
+    ],
+    "rows": [
+      {
+        "turn": 1,
+        "user": "今天想跟你聊聊第一次登台。",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "light_reply",
+        "action": "listen",
+        "intent": "story",
+        "line": "嗯，我听你说第一次登台的事。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4187
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 212
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 2,
+        "user": "灯刚亮，麦克风就没声了。",
+        "floor": "yielded",
+        "participation": "silent",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "character_listening",
+        "action": "listen",
+        "intent": "story",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4443
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 3,
+        "user": "先听我讲完，别问。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4571
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 4,
+        "user": "台下的人先唱了起来，我就跟着唱完了。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4451
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      },
+      {
+        "turn": 5,
+        "user": "讲完啦。你听到这儿有什么感觉？",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "opinion"
+          }
+        ],
+        "reason": "reply",
+        "action": "opinion",
+        "intent": "opinion",
+        "line": "我觉得这一幕很动人。麦克风没声，台下先唱起来，你又跟着唱完，那首歌就成了你们一起完成的事。",
+        "reaction": "高兴",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4298
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 423
+          }
+        ],
+        "candidates": [
+          "有依据地赞同",
+          "坦率表达不同看法"
+        ],
+        "selected": "none",
+        "appraisal": "",
+        "before": null,
+        "after": null
+      }
+    ]
+  },
+  {
+    "case": [
+      "C",
+      "悲伤",
+      85,
+      0
+    ],
+    "rows": [
+      {
+        "turn": 1,
+        "user": "今天想跟你聊聊第一次登台。",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "light_reply",
+        "action": "listen",
+        "intent": "story",
+        "line": "嗯，我听你说第一次登台的事。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4191
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 227
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.15,
+          0.0,
+          0.85,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 2,
+        "user": "灯刚亮，麦克风就没声了。",
+        "floor": "yielded",
+        "participation": "silent",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "character_listening",
+        "action": "listen",
+        "intent": "story",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4452
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.15,
+          0.0,
+          0.85,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.135,
+          0.0,
+          0.865,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 3,
+        "user": "先听我讲完，别问。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4446
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.135,
+          0.0,
+          0.865,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.12150000000000001,
+          0.0,
+          0.8785,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 4,
+        "user": "台下的人先唱了起来，我就跟着唱完了。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4453
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.12150000000000001,
+          0.0,
+          0.8785,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.10935000000000002,
+          0.0,
+          0.8906499999999999,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 5,
+        "user": "讲完啦。你听到这儿有什么感觉？",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "opinion"
+          }
+        ],
+        "reason": "reply",
+        "action": "opinion",
+        "intent": "opinion",
+        "line": "我觉得这一幕很动人。麦克风没声，台下的人先唱起来，你也跟着唱完了，第一次登台就有了这样一段合唱。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4398
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 449
+          }
+        ],
+        "candidates": [
+          "有依据地赞同",
+          "坦率表达不同看法"
+        ],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.10935000000000002,
+          0.0,
+          0.8906499999999999,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.23365275000000002,
+          0.0,
+          0.7663472499999999,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    ]
+  },
+  {
+    "case": [
+      "D",
+      "悲伤",
+      85,
+      0
+    ],
+    "rows": [
+      {
+        "turn": 1,
+        "user": "今天想跟你聊聊第一次登台。",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "light_reply",
+        "action": "listen",
+        "intent": "story",
+        "line": "嗯，第一次登台那回，我听你说。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4186
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 339
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.15,
+          0.0,
+          0.85,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 2,
+        "user": "灯刚亮，麦克风就没声了。",
+        "floor": "yielded",
+        "participation": "silent",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "story"
+          }
+        ],
+        "reason": "character_listening",
+        "action": "listen",
+        "intent": "story",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4461
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.15,
+          0.0,
+          0.85,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.135,
+          0.0,
+          0.865,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 3,
+        "user": "先听我讲完，别问。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "listen"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "listen",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4459
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.135,
+          0.0,
+          0.865,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.12150000000000001,
+          0.0,
+          0.8785,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 4,
+        "user": "台下的人先唱了起来，我就跟着唱完了。",
+        "floor": "held",
+        "participation": "wait",
+        "proposals": [
+          {
+            "floor": "held",
+            "participation": "wait",
+            "intent": "story"
+          }
+        ],
+        "reason": "user_holding",
+        "action": "listen",
+        "intent": "story",
+        "line": "",
+        "reaction": null,
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4440
+          }
+        ],
+        "candidates": [],
+        "selected": "none",
+        "appraisal": "",
+        "before": [
+          0.12150000000000001,
+          0.0,
+          0.8785,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.10935000000000002,
+          0.0,
+          0.8906499999999999,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "turn": 5,
+        "user": "讲完啦。你听到这儿有什么感觉？",
+        "floor": "yielded",
+        "participation": "reply",
+        "proposals": [
+          {
+            "floor": "yielded",
+            "participation": "reply",
+            "intent": "opinion"
+          }
+        ],
+        "reason": "reply",
+        "action": "opinion",
+        "intent": "opinion",
+        "line": "我觉得这一幕很动人。麦克风没声后，台下先唱起来，你跟着唱完了，那场歌没有就此停下。",
+        "reaction": "平静",
+        "calls": [
+          {
+            "model": "gpt-6-astra",
+            "tokens": 4417
+          },
+          {
+            "model": "gpt-6-astra",
+            "tokens": 466
+          }
+        ],
+        "candidates": [
+          "有依据地赞同",
+          "坦率表达不同看法"
+        ],
+        "selected": "none",
+        "appraisal": "用户说台下先唱，自己跟着唱完。事件已结束，是否满意未知。",
+        "before": [
+          0.10935000000000002,
+          0.0,
+          0.8906499999999999,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "after": [
+          0.23365275000000002,
+          0.0,
+          0.7663472499999999,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    ]
+  }
+]

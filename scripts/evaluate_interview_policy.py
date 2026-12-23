@@ -28,12 +28,12 @@ def evaluate(case, complete, examples):
 
 
 def main():
-    client = OpenAI(api_key=os.environ['UNIART_API_KEY'], base_url='https://uniart.fun/v1', timeout=None, max_retries=0)
+    client = OpenAI(api_key=os.environ['UNIART_API_KEY'], base_url='https://uniart.fun/v1', timeout=80, max_retries=0)
 
     def complete(system, turns):
         messages = [{'role': 'system', 'content': system}]
         messages.extend({'role': ('user', 'assistant')[index % 2], 'content': text} for index, text in enumerate(turns))
-        result = client.chat.completions.create(model='gpt-5.6-sol', messages=messages).choices[0]
+        result = client.chat.completions.create(model='gpt-6-astra', messages=messages, max_tokens=4096).choices[0]
         if result.finish_reason != 'stop' or not result.message.content:
             raise ValueError('Incomplete response')
         return result.message.content.strip()
@@ -44,6 +44,8 @@ def main():
         {'id': 'N1', 'turns': ['我讲讲第一次登台。灯刚亮，麦克风突然没声了。']},
         {'id': 'N2', 'turns': ['最后顺利演完了，故事就到这儿。']},
         {'id': 'N3', 'turns': ['你来采访我吧。我小时候一直跟外婆住。']},
+        {'id': 'N4', 'turns': ['我问她要微信。', '她给了吗？', '给了。']},
+        {'id': 'N5', 'turns': ['我记得是2020年。', '你还记得是哪个季节吗？', '你在干嘛？']},
     ])
     with ThreadPoolExecutor(max_workers=4) as pool:
         for row in pool.map(lambda case: evaluate(case, complete, examples), cases):

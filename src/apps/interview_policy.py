@@ -18,7 +18,7 @@ intent 只选 story（日常叙事）、listen（要求先听、停止提问、�
 
 STYLE = {
     'listen': '简短接住，给讲述者留空间。不提问、不复述整句、不追加建议。',
-    'continue': '只用一句极短的接话让对方顺着时间讲下去，最多八个字，不引入新细节或话题。',
+    'continue': '对方还在讲，留出话头。一句短反应就够：有转折就回应那个意外之处，平淡处可以轻轻应一声。不要把刚听到的事换个说法再讲一遍，不猜对方的心情，不加情节，不催进度。示例只示范节奏。',
     'probe': '沿用户已经提过的一个细节问一个开放问题。不给选项，不假定新事实。',
     'opinion': '先直接说你的判断和一句具体理由，不反问。',
     'draft': '直接写正文，不追问。仅使用用户确认的素材，保留动作先后和不确定性。用户说后面的事记不清时，先写完最后一个已确认的动作，再停笔或交代记忆中断，不能把此前的细节写成例外。不要把采访问题中的假设写成事实。省略被排除的信息及其间接指代。',
@@ -53,7 +53,7 @@ class Decision:
         if self.participation == 'wait':
             return {'held': 'user_holding', 'uncertain': 'floor_uncertain'}.get(self.floor, 'legacy_wait')
         if self.behavior == 'listen':
-            return 'character_listening'
+            return 'light_reply' if self.participation == 'reply' else 'character_listening'
         if self.participation == 'silent':
             return 'silent_boundary'
         return self.behavior or self.participation
@@ -84,7 +84,8 @@ def decide(turns, complete):
 
 THREAD_POLICY = '''另输出 topic（沿用已有话题名或新建简短事件名），transition（follow 跟随、pause 暂放、block 明确不再谈、close 结束话题、resume 用户明确重新展开），mode（keep 默认、quiet 用户要求只听、ask 用户明确恢复提问）。讲完后邀请提问是交出话轮，使用 follow、interview、yielded，不是 close。
 只标注当前事件，出现相同人物不是重开旧话题。若用户拒绝一件事并转向另一件，另用 block_topic 标记拒绝对象，否则为空字符串。转场时 topic 和 transition 都描述新话题，旧话题自动搁置。延续已有故事须逐字复用已有话题名。回答必须符合这个结构，不要输出其他字段：
-先独立判断 participation：wait 表达未完或明确让你等，silent 用户仍在讲或只需安静听，ack 适合轻声附和且上一轮没有附和，reply 已交出话轮、明确提问或请求。故事有后续不等于交出话轮。引语中的问句不是向你提问。明确要求不回应选 silent。连续用户消息合起来判断，以最后的意图为准。
+先独立判断 participation。区分一句话未说完和一个故事还有后续。半句、明确要求等讲完时 wait；要求安静或不回应时 silent，持续到用户明确解除。引语中的问句不算向你提问。连续用户消息合起来判断，以最后意图为准。
+完整的讲述邀请或说完一个转折、自然停顿时可短暂让出话轮（floor=yielded），即使故事未完。此时可选 ack 轻声接住，尤其是刚开口邀请你听时；上一轮刚应声、无需反馈时可 silent。ack 不追问、不抢走话题。不要仅因为故事还有后续就判定 held。明确提问或请求帮助时 reply。
 另判断 operation：offer 记录一个用户亲口提到、尚未解释且值得了解的细节，target 填简短线索，不写对白；keep 继续等待；release 仅当已有线索仍未解答、用户交出话轮且允许深入时才提出；cancel 已解释、用户拒绝或不再相关。优先取消已解答的线索，即使在只听期间。不要围绕拒绝对象建立线索。除 offer 外 target 为空。
 offer 时另填 motive 和 goal。motive 只选 fact（事实缺口）、emotion（本人感受）、relationship（人物互动）、writing（创作素材）。结合性格、当前情绪和用户意愿判断，优先用户自己点明的未知点。goal 精确写明希望弄清的一个未知点，不写推测、问题或答案。对象相同不等于目标相同：知道物品颜色不能解答来源。只要原目标已解答或被拒绝就 cancel；keep 和 release 沿用原目标。其他操作这两项填空字符串。
 {"topic":"短名称","transition":"follow","mode":"keep","block_topic":"","intent":"story","narrating":true,"open_event":true,"participation":"wait","operation":"keep","target":"","motive":"","goal":""}
@@ -184,7 +185,7 @@ class Narrative:
                              '区分临时占用话轮与持续禁止回应。“等我讲完”只限当前叙述，mode=keep、floor=held、participation=wait，'
                              '中途停顿或仅切换细节仍等候。叙述自然收束或用户交出话轮后，恢复按当前情境评分，不要求额外口令。'
                              '另输出 awaiting_finish 布尔值：用户要求等讲完时为 true。已有 true 时，判断整段故事是否讲完，'
-                             '不能仅因一句话完整、表达感受或更换细节而清除。故事自然结束或明确交出话轮才为 false，并按正常情境决定是否接话。'
+                             '事件结束不等于交出话轮。只有用户本人明确说讲完或邀请你接话才为 false，转述和假设不算。'
                              '仅持续要求只听、不回应才设 quiet；已有 quiet 不因故事结束自动解除，以最后的直接指示为准。'
                              '讲完一段并允许接话不等于结束话题。原线索仍未解且允许追问时用 transition=follow、intent=story、operation=release，topic 原样复制 pending.topic。'
                              '用户明确结束、拒绝、已解答或转换话题时禁止 release。'
@@ -329,9 +330,19 @@ class Narrative:
         awaiting_finish = data.get('awaiting_finish', self.awaiting_finish)
         if type(awaiting_finish) is not bool:
             raise ValueError('Invalid narration boundary')
-        if mode in ('resume', 'ask') or transition == 'close':
-            awaiting_finish = False
-        if awaiting_finish and decision.intent not in ('draft', 'opinion'):
+        utterance = turns[-1].strip()
+        hold = re.match(r'^(?:请)?(?:先听我|等我|让我先|让我)(?:讲|说)完(?:[，,。！!\s]|$)', utterance)
+        handoff = re.fullmatch(r'(?:我(?:已经)?|这段我)?(?:讲|说)完(?:了|啦|了啊)?[。！!\s]*|'
+                                r'(?:现在)?(?:轮到你了|你(?:可以问了|说吧|来讲|怎么看|觉得呢|有什么想问的))[？?。！!\s]*', utterance)
+        if hold:
+            awaiting_finish = True
+            quiet = self.quiet
+        elif self.awaiting_finish:
+            direct = decision.intent in ('opinion', 'draft') and decision.floor == 'yielded' and re.search(
+                r'(?:^|[。！？!？，,])\s*(?:请)?(?:你|帮我|给我|说说|写一|小七)', utterance) and not re.search(
+                r'[“”「」『』"]|^(?:如果|假如|要是)|别问|先别说|我还没', utterance)
+            awaiting_finish = not (handoff or invited or direct)
+        if awaiting_finish:
             decision = replace(decision, floor='held')
         decision = replace(decision, participation=resolve_floor(
             decision.floor, decision.participation, quiet=quiet, direct=decision.intent in ('opinion', 'draft')))
@@ -646,8 +657,13 @@ class Narrative:
                     selected_focus = image.focus
                 if behavior != 'ask' and operation == 'release':
                     operation = 'keep'
+                light_reply = (behavior == 'listen' and decision.floor == 'yielded' and mode == 'keep'
+                               and data.get('participation') == 'reply' and not blocked and not self.pending
+                               and not questions and not pool and operation == 'keep'
+                               and (len(turns) < 2 or not turns[-2] or self.last_behavior != 'listen'
+                                    and turns[-2] not in ('嗯。', '我在听。')))
                 decision = replace(decision, behavior=behavior,
-                                   participation='silent' if behavior == 'listen' else 'reply')
+                                   participation='silent' if behavior == 'listen' and not light_reply else 'reply')
         if operation == 'release' and pool and not selected_focus:
             operation = 'keep'
         outcome = arbitrate(participation=decision.participation, operation=operation,
@@ -754,6 +770,8 @@ class Narrative:
             decision, participation=outcome.participation, focus=outcome.execute)
 
     def guidance(self, decision, examples):
+        if decision.behavior == 'listen' and decision.participation == 'reply':
+            return '用一句简短口语接住刚才的具体细节，给对方留出继续说的空间。不追问、不猜感受、不评价、不补故事。'
         if decision.question_trace.get('clarification') == 'acknowledged':
             return '先用一句话自然接住用户刚澄清的内容，保留次序和限定语，不再提旧说法，不追问、不延伸。'
         if decision.requested_help:
