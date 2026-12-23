@@ -20,6 +20,20 @@ def test_listen_across_refresh_until_speaker_hands_back_floor():
     assert not state.awaiting_finish and decision.participation == 'reply'
 
 
+@pytest.mark.parametrize('text,expected', [
+    ('我跟着他们唱完了。', 'wait'), ('她问：“你怎么看？”', 'wait'), ('我还没说完。', 'wait'),
+    ('我讲完了，你说吧。', 'reply'), ('讲完啦。你听到这儿有什么感觉？', 'reply'),
+    ('你知道吗，那时台下还有个人。', 'wait'), ('你知道吗，我还想接着讲。', 'wait'),
+    ('你知道吗，那时台下还有个人。你怎么看？', 'reply'),
+])
+def test_explicit_listening_survives_misclassified_opinion(text, expected):
+    signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='opinion',
+                  narrating=False, open_event=False, participation='reply', awaiting_finish=False)
+    state, decision = Narrative(awaiting_finish=True).advance([text], lambda *_: json.dumps(signal))
+    assert decision.participation == expected
+    assert state.awaiting_finish == (expected == 'wait')
+
+
 def test_optional_listen_leaves_room_after_one_response():
     signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='story', operation='keep',
                   narrating=True, open_event=True, participation='reply', behaviors={'listen': 95})

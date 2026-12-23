@@ -341,6 +341,8 @@ class Narrative:
             direct = decision.intent in ('opinion', 'draft') and decision.floor == 'yielded' and re.search(
                 r'(?:^|[。！？!？，,])\s*(?:请)?(?:你|帮我|给我|说说|写一|小七)', utterance) and not re.search(
                 r'[“”「」『』"]|^(?:如果|假如|要是)|别问|先别说|我还没', utterance)
+            if re.match(r'^你知道吗[，,、：:]', utterance):
+                direct = direct and re.search(r'[。！？?!，,]\s*(?:请)?(?:你怎么看|你觉得|你说吧|帮我|给我|说说)', utterance)
             awaiting_finish = not (handoff or invited or direct)
         if awaiting_finish:
             decision = replace(decision, floor='held')
