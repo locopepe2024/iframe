@@ -198,6 +198,7 @@ function DiaryPicker({chat,generate,close}:{chat:Chat;generate:(messages:number[
 function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;receive:(text:string,live:()=>boolean)=>void;interrupt:()=>void}) {
     const path = `/${agent}/companion/voice-`;
     const [available,setAvailable] = useState(false);
+    const [stunUrl,setStunUrl] = useState<string>();
     const [state,setState] = useState<'text'|'connecting'|'live'|'muted'>('text');
     const end = useRef<null|(()=>void)>(null);
     const mic = useRef<MediaStreamTrack|null>(null);
@@ -205,8 +206,8 @@ function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;rec
     useEffect(()=>{latest.current={receive,interrupt};});
     useEffect(()=>{
         const controller = new AbortController();
-        void request<{cloud:boolean}>(owner,path+'capability','GET',undefined,controller.signal)
-            .then(result=>{if (!controller.signal.aborted) setAvailable(result.cloud);}).catch(()=>{});
+        void request<{cloud:boolean;stun_url?:string}>(owner,path+'capability','GET',undefined,controller.signal)
+            .then(result=>{if (!controller.signal.aborted) {setStunUrl(result.stun_url);setAvailable(result.cloud);}}).catch(()=>{});
         const leave = ()=>end.current?.();
         window.addEventListener('pagehide',leave);
         return ()=>{controller.abort();window.removeEventListener('pagehide',leave);leave();};
@@ -252,13 +253,13 @@ function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;rec
                 peer.onconnectionstatechange=()=>{if(['failed','disconnected','closed'].includes(peer.connectionState)) fail();};
                 await peer.setLocalDescription(await peer.createOffer());
                 if (peer.iceGatheringState!=='complete') await new Promise<void>(resolve=>{
-                    const timeout=window.setTimeout(resolve,3000);
+                    const timeout=window.setTimeout(resolve,8000);
                     peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete'){clearTimeout(timeout);resolve();}};
                 });
                 if(!live()) return;
                 const answer=await request<RTCSessionDescriptionInit>(owner,path+'offer','POST',{epoch,sdp:peer.localDescription?.sdp});
                 if(live()) await peer.setRemoteDescription(answer);
-            });
+            },stunUrl);
             if(!started) fail();
         } catch {fail();}
     }

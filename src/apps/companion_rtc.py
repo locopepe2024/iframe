@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 from importlib.util import find_spec
 from pathlib import Path
 from threading import Lock
@@ -54,7 +55,12 @@ def register_voice(router, account, connection, voice_state):
     @router.get('/{agent}/companion/voice-capability')
     def capability(agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
-            return {'cloud': enabled(owner), **voice_state(db, owner, agent)}
+            allowed = enabled(owner)
+            status = {'cloud': allowed, **voice_state(db, owner, agent)}
+            stun = os.getenv('IFRAME_VOICE_STUN_URL', '')
+            if allowed and re.fullmatch(r'stun:[A-Za-z0-9.-]+:[0-9]{1,5}', stun):
+                status['stun_url'] = stun
+            return status
 
     @router.post('/{agent}/companion/voice-offer')
     async def offer(agent: str, body: Offer, owner=Depends(account)):

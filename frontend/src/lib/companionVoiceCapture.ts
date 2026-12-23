@@ -17,7 +17,8 @@ export function createVoiceCapture() {
 
   async function start(scope: VoiceScope, confirmUpload: () => Promise<boolean>,
                        authorized: (scope: VoiceScope) => boolean,
-                       connect: (peer: RTCPeerConnection) => Promise<void>) {
+                       connect: (peer: RTCPeerConnection) => Promise<void>,
+                       stunUrl?: string) {
     stop();
     const current = revision;
     const snapshot = { ...scope };
@@ -40,7 +41,7 @@ export function createVoiceCapture() {
       microphone.addEventListener('ended', () => {
         if (revision === current) stop();
       }, { once: true });
-      const connection = new RTCPeerConnection();
+      const connection = new RTCPeerConnection({iceServers: stunUrl ? [{urls:stunUrl}] : []});
       peer = connection;
       connection.addTransceiver(microphone, { direction: 'sendrecv', streams: [input] });
       await connect(connection);

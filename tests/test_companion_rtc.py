@@ -18,6 +18,7 @@ def test_cloud_offer(monkeypatch):
 
     root = Path(os.environ['IFRAME_VOICE_REPLAY_DIR'])
     monkeypatch.setenv('IFRAME_VOICE_OWNERS', 'demo')
+    monkeypatch.setenv('IFRAME_VOICE_STUN_URL', 'stun:relay.example.org:3478')
     monkeypatch.setenv('IFRAME_SENSEVOICE_DIR', str(root))
     app = FastAPI()
     state = {'mode': 'cloud', 'mode_epoch': 1}
@@ -61,4 +62,6 @@ def test_cloud_offer(monkeypatch):
                 await browser.close()
 
     with TestClient(app) as client:
+        capability = client.get('/demo/companion/voice-capability').json()
+        assert capability == {'cloud': True, 'stun_url': 'stun:relay.example.org:3478', **state}
         asyncio.run(replay(client))
