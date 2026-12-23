@@ -34,6 +34,79 @@ def test_explicit_listening_survives_misclassified_opinion(text, expected):
     assert state.awaiting_finish == (expected == 'wait')
 
 
+def test_interview_reaction_needs_current_evidence_and_permission():
+    signal = dict(topic='旅行', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='keep', interview_reaction='鞋跑丢了')
+    def replay(text, **changes):
+        return Narrative().advance([text], lambda *_: json.dumps(dict(signal, **changes)))
+
+    text = '赶车时鞋跑丢了，哈哈。'
+    state, decision = replay(text)
+    assert decision.action == 'share' and decision.participation == 'reply' and not decision.focus
+    assert '不提问' in state.guidance(decision, {})
+    assert replay(text + '继续问我。')[1].action == 'probe'
+    assert replay('没赶上车。')[1].action == 'probe'
+    assert replay(text, floor='held')[1].participation == 'wait'
+    assert replay(text, mode='quiet')[1].participation == 'silent'
+
+
+@pytest.mark.parametrize('trait,motive', [('analytical', 'fact'), ('empathy', 'emotion'), ('sociability', 'relationship')])
+def test_interview_personality_ranks_same_evidence(trait, motive):
+    text = '我还换过大概六所学校。'
+    candidates = [dict(motive=kind, stimulus='六所学校', target=goal, goal=goal, salience=4, explicit=False)
+                  for kind, goal in [('fact', '原因'), ('emotion', '感受'), ('relationship', '同学关系')]]
+    signal = dict(topic='学校', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='offer', candidates=candidates,
+                  temperament=dict(sensitivity=50, tolerance=50, curiosity=75, **{trait: 95}))
+    state, decision = Narrative().advance([text], lambda *_: json.dumps(signal), trait)
+    assert decision.focus and decision.focus.motive == motive
+    signal['temperament'].update(curiosity=30, restraint=90)
+    state, decision = Narrative().advance([text], lambda *_: json.dumps(signal), trait)
+    assert decision.action == 'share' and state.pending and state.pending.motive == motive
+
+
+def test_interview_feeling_competes_with_question_without_losing_it():
+    text = '其实那天特别想家，后来我找邻居借了口锅。'
+    signal = dict(topic='搬家', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='offer', feeling_quote='特别想家',
+                  behaviors=dict(comfort=80, ask=80), preferences=dict(emotion=3, relationship=1),
+                  candidates=[dict(stimulus='找邻居借了口锅', target='邻居', goal='邻居的反应',
+                                   motive='relationship', salience=5, explicit=False)])
+
+    def replay(message, **changes):
+        return Narrative().advance([message], lambda *_: json.dumps(dict(signal, **changes)))
+
+    state, decision = replay(text)
+    assert decision.action == 'comfort' and not decision.focus and state.pending
+    assert '不提问' in state.guidance(decision, {})
+    assert replay(text, feeling_quote='很委屈')[1].action == 'ask'
+    assert replay(text, preferences=dict(emotion=0, relationship=3))[1].action == 'ask'
+    assert replay(text + '继续问我。')[1].action == 'ask'
+    assert replay(text, floor='held')[1].participation == 'wait'
+
+
+def test_interview_pauses_after_actual_questions_but_respects_invitation():
+    state = Narrative(current='项目', topics={'项目': 'open'})
+    turns = ['上学时做过项目。', '做了什么？', '风洞。', '怎么调速的？', '我烧了好几根保险丝。']
+    signal = dict(topic='项目', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='offer',
+                  candidates=[dict(stimulus='保险丝', target='保险丝', goal='如何处理',
+                                   motive='fact', salience=5, explicit=False)])
+
+    def replay(history):
+        return state.advance(history, lambda *_: json.dumps(signal))
+
+    updated, decision = replay(turns)
+    assert decision.action == 'share' and updated.pending and not decision.focus
+    assert '不提问' in updated.guidance(decision, {})
+    assert replay([*turns[:-1], turns[-1] + '继续问我。'])[1].action == 'ask'
+    assert replay([*turns[:3], '原来是风洞啊。', turns[-1]])[1].action == 'ask'
+    signal.update(operation='keep', candidates=[], behaviors=dict(share=90, ask=35))
+    history = [*turns, '后来呢？', '后来又试了几次。']
+    retained, reaction = updated.advance(history, lambda *_: json.dumps(signal))
+    assert reaction.action == 'share' and retained.pending == updated.pending
+
+
 def test_optional_listen_leaves_room_after_one_response():
     signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='story', operation='keep',
                   narrating=True, open_event=True, participation='reply', behaviors={'listen': 95})

@@ -46,9 +46,11 @@ def rank_cues(candidates, preferences, text, *, temperament=None, trace=None):
         if type(weight) is not int or not 0 <= weight <= 3:
             weight = 0
         curiosity = 0
-        if temperament and (cue.motive == 'fact' or cue.motive == 'writing' and cue.writing_gap):
+        if temperament and (cue.motive != 'writing' or cue.writing_gap):
             curiosity = max(0, temperament.curiosity - 50) / 40
-        score = cue.salience + weight + curiosity
+        affinity = temperament.affinity(cue.motive) if temperament else 0
+        score = cue.salience + weight + curiosity + affinity
+        record.update(affinity=affinity, admission_score=score)
         record.update(preference=weight, curiosity=curiosity, result='below_threshold')
         if cue.explicit or score >= 3:
             record['result'] = 'admitted'
@@ -119,6 +121,19 @@ class Temperament(BaseModel):
     sensitivity: int = Field(strict=True, ge=0, le=100)
     tolerance: int = Field(strict=True, ge=0, le=100)
     curiosity: int = Field(strict=True, ge=0, le=100)
+    analytical: int = Field(default=50, strict=True, ge=0, le=100)
+    empathy: int = Field(default=50, strict=True, ge=0, le=100)
+    sociability: int = Field(default=50, strict=True, ge=0, le=100)
+    playfulness: int = Field(default=50, strict=True, ge=0, le=100)
+    expressiveness: int = Field(default=50, strict=True, ge=0, le=100)
+    restraint: int = Field(default=50, strict=True, ge=0, le=100)
+
+    def affinity(self, motive):
+        trait = {'fact': self.analytical, 'emotion': self.empathy, 'relationship': self.sociability}
+        return (trait.get(motive, 50) - 50) / 40
+
+    def initiative(self):
+        return (self.curiosity - self.restraint) / 10 + (self.expressiveness - 50) / 20
 
 
 class OpenQuestion(BaseModel):
@@ -167,7 +182,7 @@ def compete(interests, data, topic, text, *, temperament=None, trace=None):
             continue
         idle = 0 if status == 'active' else item.idle + 1
         persistence = 5
-        if temperament and (focus.motive == 'fact' or focus.writing_gap):
+        if temperament and (focus.motive != 'writing' or focus.writing_gap):
             persistence += round((temperament.curiosity - 50) * .06)
         if idle <= persistence:
             pool[focus.target] = item.model_copy(update={'idle': idle})
@@ -189,7 +204,8 @@ def compete(interests, data, topic, text, *, temperament=None, trace=None):
     def score(item):
         bias = weights.get(item.focus.motive, 0)
         bias = bias if type(bias) is int and 0 <= bias <= 3 else 0
-        return (not item.idle, item.explicit, item.priority + bias + item.waited * .5 - item.idle, -item.idle, item.priority)
+        affinity = temperament.affinity(item.focus.motive) if temperament else 0
+        return (not item.idle, item.explicit, item.priority + bias + affinity + item.waited * .5 - item.idle, -item.idle, item.priority)
 
     return sorted(pool.values(), key=score, reverse=True)[:4]
 
@@ -247,7 +263,7 @@ def choose_behavior(scores, preferences, *, can_ask, character=None, deferred=0,
     if 'ask' in options:
         options['ask'] += min(9, deferred * 3)
         if temperament:
-            options['ask'] += (temperament.curiosity - 50) / 10
+            options['ask'] += temperament.initiative()
     if details is not None:
         for action, score in options.items():
             details[action].update(result='eligible', personality=round(score - scores[action] - (min(9, deferred * 3) if action == 'ask' else 0), 2),

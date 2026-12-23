@@ -114,7 +114,7 @@ class Narrative:
     answers: list[ClarificationAnswer] = field(default_factory=list)
 
     def advance(self, turns, complete, personality='', character=None, *, memories=()):
-        personality_key = sha256(('temperament-v2:' + personality.strip()).encode()).hexdigest() if personality.strip() else None
+        personality_key = sha256(('temperament-v3:' + personality.strip()).encode()).hexdigest() if personality.strip() else None
         temperament = self.temperament if personality_key and self.personality_key == personality_key else None
         project = self.project.verified(turns) if self.project else None
         questions = [item for item in self.questions if item.grounded(turns)
@@ -162,6 +162,7 @@ class Narrative:
         if personality_key and not temperament:
             activation += ('另输出 temperament 对象。逐项独立评估角色资料中的长期特质，不依据当前对话或关系。'
                            'sensitivity 情绪易激发程度、tolerance 受挫后恢复速度、curiosity 好奇心与持续探索未知的意愿。'
+                           'analytical 分析原因、empathy 共情、sociability 关注人际、playfulness 玩心、expressiveness 表达欲、restraint 克制。'
                            '各为0到100整数，明显弱取低分，明显强取高分，只有该维度没有依据时才取50。'
                            'preferences 描述关注什么，curiosity 描述探索动力。即使本轮不宜追问，也不降低长期好奇心。')
         behavior_policy = ('另输出 behaviors 对象，按当下情境适合度打0到100整数分，0禁用，25勉强，50可行，75合适，95非常合适。'
@@ -242,6 +243,19 @@ class Narrative:
                                 '不要把记忆当本轮刺激、关系证据或新话题；不得借此重提拒谈内容或改变说话许可。'
                                 + json.dumps(memories, ensure_ascii=False))
         visible_history = turns[max(2 * self.history_start, len(turns) - 17):] or turns[-1:]
+        interest_policy += ('\n采访不要求每轮都问。先决定本轮是否值得追问，再决定问什么。'
+                            '采访中若用户明确说出自己的感受，另填 feeling_quote（逐字摘录本轮感受，最多80字，不推测、不引用他人），'
+                            '同时给 behaviors 中 comfort 与 ask 各打1到100分。即使感受后还有动作，也独立考虑先回应感受；'
+                            '刚连续回答问题时降低追问适宜度。保留可稍后再问的 candidates，operation=offer。'
+                            '用户在分享生活趣事、用自嘲收尾或刚连续回答了问题时，可以只回应一个有意思的细节。'
+                            '此时仍为 interview、yielded、reply，另填 interview_reaction 为本轮值得回应的连续原话（最多80字），operation=keep；否则该字段为空。'
+                            '用户本轮明确索要问题、求助、需要核对矛盾时不要只回应。笑声不一定是开心。'
+                            '提问时比较事实、做这件事的动机、感受、人物关系和日常趣事，动机与趣事用 fact 的具体 goal 表达。'
+                            '先独立检查事件经过、本人体验、人物互动三个方向，再生成候选。'
+                            '若有具体经历且体验尚不明确，允许以同一段原话同时支持事实与体验两个不同的未知点。'
+                            '体验候选用 emotion，目标是了解本人怎么看待或经历了什么，不给感受贴标签。'
+                            '已经明说感受时先接住，不重复询问。纯技术求助、拒谈或无依据时不补体验候选。'
+                            '多个方向都有依据时用不同的 target 和 goal，逐项保留给本地评分。显著度只看原话，不按性格重复加分。')
         result = complete(POLICY + style + THREAD_POLICY + context + '\n' + activation + behavior_policy + APPRAISAL + '\n' + permission_policy + interest_policy, visible_history)
         data = json.loads(result.strip().removeprefix('```json').removesuffix('```'))
         if personality_key and not temperament and data.get('temperament') is not None:
@@ -624,12 +638,47 @@ class Narrative:
         question = max(askable, key=lambda item: (item.explicit, decision.intent == 'interview' and bool(item.focus.writing_gap)), default=None)
         image = next((item for item in eligible if item.focus.motive == 'writing' and not item.focus.writing_gap), None)
         selected_focus = None
+        reaction = data.get('interview_reaction')
+        repeated_questions = (topic == self.current and len(turns) >= 2 * self.history_start + 5
+                              and all(re.search(r'[？?]$', reply.strip()) for reply in turns[-4:-1:2]))
+        pause_without_target = (repeated_questions and not eligible and operation == 'keep'
+                                and decision.intent == 'interview' and decision.floor == 'yielded'
+                                and decision.participation == 'reply' and not invited and not decision.requested_help
+                                and not questions and not blocked and not decision.question_trace.get('clarification')
+                                and not re.search(r'继续问|接着问|问我|提问|采访我|下一个问题|[？?]', turns[-1]))
+        can_react = (decision.intent == 'interview' and decision.floor == 'yielded' and decision.participation == 'reply'
+                     and operation == 'keep' and not invited and not decision.requested_help and not self.pending
+                     and not questions and not eligible and not blocked and not decision.question_trace.get('clarification')
+                     and isinstance(reaction, str) and 0 < len(reaction.strip()) <= 80 and reaction in turns[-1]
+                     and not re.search(r'继续问|接着问|问我|提问|下一个问题|[？?]', turns[-1]))
         if decision.participation not in ('reply', 'ack'):
             decision = replace(decision, score_skip=decision.turn_reason)
         elif quiet or not active:
             decision = replace(decision, score_skip='boundary')
+        elif can_react or pause_without_target:
+            decision = replace(decision, behavior='share', score_skip='interview_reaction')
         elif decision.intent == 'interview' and decision.participation == 'reply' and eligible:
-            if question:
+            feeling = data.get('feeling_quote')
+            fits = data.get('behaviors')
+            respond = None
+            optional_question = (question is not None and not question.explicit and not question.focus.writing_gap
+                                 and operation in ('offer', 'keep') and decision.floor == 'yielded'
+                                 and not invited and not decision.requested_help and not questions and not blocked
+                                 and not decision.question_trace.get('clarification')
+                                 and not re.search(r'继续问|接着问|问我|提问|采访我|下一个问题|[？?]', turns[-1]))
+            if (optional_question
+                    and isinstance(feeling, str) and 1 < len(feeling.strip()) <= 80 and feeling in turns[-1]
+                    and isinstance(fits, dict) and all(type(fits.get(key)) is int and 1 <= fits[key] <= 100
+                                                       for key in ('comfort', 'ask'))):
+                respond = choose_behavior({key: fits[key] for key in ('comfort', 'ask')}, data.get('preferences'),
+                                          can_ask=True, character=character, temperament=temperament,
+                                          ask_trait=question.focus.motive, previous=self.last_behavior)
+            if respond == 'comfort':
+                decision = replace(decision, behavior='comfort', score_skip='interview_feeling')
+            elif (optional_question and self.last_behavior != 'share'
+                  and (repeated_questions or temperament and temperament.initiative() < -3)):
+                decision = replace(decision, behavior='share', score_skip='interview_reaction')
+            elif question:
                 selected_focus = question.focus
                 decision = replace(decision, behavior='ask', score_skip='interview')
             elif image:
@@ -772,6 +821,10 @@ class Narrative:
             decision, participation=outcome.participation, focus=outcome.execute)
 
     def guidance(self, decision, examples):
+        if decision.score_skip == 'interview_reaction':
+            playful = self.temperament and self.temperament.playfulness > 65
+            tone = '对方明确在开玩笑时可以顺着笑点接一句，不拿人取乐。' if playful else '语气自然，别刻意逗人。'
+            return tone + '用一句口语说出你听到某个细节时的反应，不复述原话、不猜心理、不编经历，不提问。'
         if decision.behavior == 'listen' and decision.participation == 'reply':
             return '用一句简短口语接住刚才的具体细节，给对方留出继续说的空间。不追问、不猜感受、不评价、不补故事。'
         if decision.question_trace.get('clarification') == 'acknowledged':
@@ -793,7 +846,8 @@ class Narrative:
                     '按本次要求选用，不混入其他作品或已撤回的细节。'
                     + json.dumps({'sources': materials}, ensure_ascii=False))
         if decision.behavior == 'comfort':
-            return '回应对方此刻表露的感受。只说一句，不猜原因，不提问，不给建议，不转向未解线索。'
+            return ('像面对面聊天一样，用一句短口语回应对方亲口说出的感受，保留当时和现在的区别。'
+                    '不要把不同细节串成比喻，不写旁白或总结，不猜原因，不提问，不给建议，不转向未解线索。')
         if decision.behavior == 'share':
             if decision.association:
                 return ('先回应眼前的细节，可以用“让我想起”轻轻带出过去的一个画面。明确区分两次经历，不假设人物或感受相同，'

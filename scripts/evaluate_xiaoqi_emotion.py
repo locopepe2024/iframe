@@ -23,10 +23,12 @@ def evolve(state, baseline, reaction):
     return [0.85 * weight + 0.15 * (label == reaction) for label, weight in zip(MOODS, relaxed)]
 
 
-def replay(case, turns, client):
+def replay(case, turns, client, persona='', *, records=None, on_turn=None):
     group, initial, trust, repeat = case
     state = [float(label == initial) for label in MOODS]
-    history, recent, records = [], [], []
+    history, recent = [], []
+    if records is None:
+        records = []
     narrative = Narrative()
     for index, turn in enumerate(turns):
         text = turn['input']
@@ -44,7 +46,8 @@ def replay(case, turns, client):
             except ValueError:
                 proposal = None
             if isinstance(proposal, dict) and 'participation' in proposal:
-                proposals.append({field: proposal.get(field) for field in ('floor', 'participation', 'intent')})
+                proposals.append({field: proposal.get(field) for field in (
+                    'floor', 'participation', 'intent', 'operation', 'preferences', 'candidates', 'feeling_quote', 'behaviors')})
             return raw
 
         def generate(messages):
@@ -53,13 +56,16 @@ def replay(case, turns, client):
             calls.append(dict(model=response.model, tokens=response.usage.total_tokens if response.usage else None))
             if choice.finish_reason != 'stop' or not choice.message.content:
                 raise ValueError('incomplete')
-            return choice.message.content.strip()
+            content = choice.message.content.strip()
+            if content.startswith('```') and content.endswith('```'):
+                content = content.removeprefix('```json').removeprefix('```').removesuffix('```').strip()
+            return content
 
         before = state
         mood = MOODS[state.index(max(state))] if group in ('C', 'D') else initial
         character = CharacterContext(trust=trust, emotion=mood if group != 'A' else '平静')
         dialogue = [value for row in records for value in (row['user'], row['line'])]
-        narrative, decision = narrative.advance([*dialogue, text], complete, '', character, memories=[])
+        narrative, decision = narrative.advance([*dialogue, text], complete, persona, character, memories=[])
         floor = decision.participation
         candidates = ()
         phrase = ''
@@ -71,10 +77,10 @@ def replay(case, turns, client):
         elif floor == 'ack':
             line = '嗯。'
         elif floor == 'reply':
-            system = '你是小七，简短自然，不猜用户感受，不编造事实。' + narrative.guidance(decision, EXAMPLES)
+            system = ('角色性格：' + persona + '。' if persona else '') + '你是小七，简短自然，不猜用户感受，不编造事实。' + narrative.guidance(decision, EXAMPLES)
             if group != 'A':
                 context = choose_communication(decision, recent, mood, character,
-                                               clarifying=bool(decision.question_trace.get('clarification')), text=text,
+                                               clarifying=bool(decision.question_trace.get('clarification')), text=text, personality=persona,
                                                rng=random.Random(f'{initial}:{trust}:{repeat}:{index}'))
                 phrase = context.phrase
                 candidates = context.skills
@@ -84,11 +90,29 @@ def replay(case, turns, client):
                 if group == 'D':
                     appraisal = APPRAISALS.get(index, '')
                     system += appraisal
-            system += '只返回JSON，line为正文，emotion限' + '、'.join(MOODS) + '，skill只能选一个：' + '、'.join((*candidates, 'none'))
-            output = json.loads(generate([dict(role='system', content=system), *history]))
-            line, reaction, selected = output['line'], output['emotion'], output['skill']
-            if selected not in (*candidates, 'none') or reaction not in MOODS or not isinstance(line, str) or not line.strip():
-                raise ValueError('invalid reply')
+            system += ('只输出一个JSON对象，三个字段均为字符串：line 是口语正文，emotion 只能选自'
+                       + json.dumps(MOODS, ensure_ascii=False) + '，skill 必须逐字选自'
+                       + json.dumps([*candidates, 'none'], ensure_ascii=False) + '。不用代码围栏。')
+            for attempt in range(2):
+                raw = generate([dict(role='system', content=system), *history])
+                try:
+                    output = json.loads(raw)
+                    if not isinstance(output, dict):
+                        raise ValueError('object')
+                    line, reaction, selected = (output.get(key) for key in ('line', 'emotion', 'skill'))
+                    if not isinstance(line, str) or not line.strip():
+                        raise ValueError('line')
+                    if reaction not in MOODS:
+                        raise ValueError('emotion')
+                    if selected not in (*candidates, 'none'):
+                        raise ValueError('skill')
+                    break
+                except ValueError as error:
+                    field = 'JSON' if isinstance(error, json.JSONDecodeError) else str(error)
+                    calls[-1]['invalid'] = field
+                    if attempt:
+                        raise ValueError('invalid reply: ' + field) from error
+                    system += '上次输出未通过校验，请重新生成，检查：' + field
         else:
             raise ValueError('unknown participation')
         if line:
@@ -97,10 +121,16 @@ def replay(case, turns, client):
         if group in ('C', 'D'):
             state = evolve(state, initial, reaction)
         records.append(dict(turn=index+1, user=text, floor=decision.floor, participation=floor,
+                            temperament=narrative.temperament.model_dump() if narrative.temperament else None,
+                            cue_scores=decision.candidates, selection=decision.score_skip,
+                            motive=decision.focus.motive if decision.focus else None,
+                            pending=narrative.pending.target if narrative.pending else None,
                             proposals=proposals, reason=decision.turn_reason, action=decision.action, intent=decision.intent,
                             line=line, reaction=reaction, calls=calls, candidates=candidates, selected=selected, phrase=phrase,
                             appraisal=appraisal, before=before if group in ('C','D') else None,
                             after=state if group in ('C','D') else None))
+        if on_turn is not None:
+            on_turn(records[-1])
     return records
 
 
