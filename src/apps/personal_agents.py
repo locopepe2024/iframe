@@ -964,14 +964,17 @@ def routes(database):
     def save_chat(agent: str, body: CompanionSession, ctx: UserContext = Depends(require_user_context)):
         return commit_chat(agent, body, ctx)
 
-    def commit_chat(agent, body, ctx, turn_key=None):
+    def commit_chat(agent, body, ctx, turn_key=None, original_turns=None):
         owner = ctx.owner_profile_id
         name = body.profile.name.strip()
         if not name:
             raise HTTPException(422, '请填写助理名称')
         request_key = (sha256(body.model_dump_json(exclude_none=True).encode()).hexdigest()
                        if body.narrative or body.submission_id else None)
-        submitted = [turn.model_dump(exclude_none=True) for turn in body.turns]
+        if original_turns is not None:
+            submitted = [*original_turns, body.turns[-1].model_dump(exclude_none=True)]
+        else:
+            submitted = [turn.model_dump(exclude_none=True) for turn in body.turns]
 
         def check_plan(db):
             if turn_key:
@@ -1235,7 +1238,7 @@ def routes(database):
         snapshot = CompanionSession(profile=session['profile'], turns=[*session['turns'], turn],
                                     revision=body.revision, submission_id=body.submission_id,
                                     narrative=narrative, memory_refs=planned['memory_evidence'])
-        saved = commit_chat(agent, snapshot, ctx, turn_key)
+        saved = commit_chat(agent, snapshot, ctx, turn_key, original_turns=session['turns'])
         return {'revision': saved['revision'], 'turn': turn.model_dump(exclude_none=True),
                 'narrative': saved.get('narrative', narrative), 'submission_id': body.submission_id,
                 'memory_usage': saved.get('memory_usage', [])}

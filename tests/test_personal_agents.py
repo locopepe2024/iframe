@@ -10,6 +10,41 @@ from fastapi.testclient import TestClient
 from src.apps import personal_agents
 
 
+def test_append_preserves_legacy_history_and_rejects_stale_revision(tmp_path):
+    import json
+
+    @contextmanager
+    def database():
+        db = sqlite3.connect(tmp_path / 'legacy.db')
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                personal_agents.initialize(db)
+                yield db
+        finally:
+            db.close()
+
+    app = FastAPI()
+    app.include_router(personal_agents.routes(database))
+    app.dependency_overrides[personal_agents.require_user_context] = lambda: SimpleNamespace(owner_profile_id='demo')
+    client = TestClient(app)
+    agent = client.post('/instances', json={'name': '测试'}).json()['id']
+    legacy = {'question': '以前的消息', 'reply': '好的', 'emotion': '平静', 'created_at': None, 'legacy_id': 42}
+    with database() as db:
+        db.execute('INSERT INTO companion_sessions VALUES (?,?,?,?,1)',
+                   ('demo', agent, json.dumps({'name': '测试'}), json.dumps([legacy])))
+    path = '/instances/' + agent + '/companion'
+    payload = {'question': '昨天我们聊了什么？', 'revision': 1, 'submission_id': 'legacy-append',
+               'local_timezone': 'Asia/Hong_Kong', 'casual': True}
+    result = client.post(path + '/turn', json=payload)
+    assert result.status_code == 200, result.text
+    assert client.post(path + '/turn', json=payload).json() == result.json()
+    assert client.post(path + '/turn', json={**payload, 'submission_id': 'stale'}).status_code == 409
+    saved = client.get(path).json()
+    assert saved['revision'] == 2 and len(saved['turns']) == 2
+    assert saved['turns'][0] == legacy
+
+
 def test_draft_pairs_answers_without_importing_unanswered_assumptions():
     from src.apps.decision_engine import WritingProject
 
