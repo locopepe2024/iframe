@@ -10,6 +10,21 @@ def make_call():
                       submit=AsyncMock(return_value='receipt'))
 
 
+def test_interruption_requires_sustained_voice_and_resets_between_phrases():
+    call = make_call()
+    signal = Mock()
+    for count, expected in [(10, 0), (55, 1), (32, 2)]:
+        for sample in [1] * count + [0] * 40:
+            result = call.feed(bytes([sample]) * 640, signal)
+            if result is not None:
+                result.close()
+        assert signal.call_count == expected
+    call.close()
+    for _ in range(40):
+        call.feed(bytes([1]) * 640, signal)
+    assert signal.call_count == 2
+
+
 def phrase(call, count=15):
     results = []
     for sample in [1] * count + [0] * 40:

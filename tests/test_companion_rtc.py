@@ -32,7 +32,15 @@ def test_cloud_offer(monkeypatch):
                 await page.evaluate('window.syntheticSpeech = true')
                 offer = await page.evaluate(OFFER.replace('await peer.setLocalDescription', '''
                     window.port = peer.createDataChannel('transcript');
-                    port.onmessage = event => window.result = event.data;
+                    port.binaryType = 'arraybuffer';
+                    port.onmessage = event => {
+                        if (typeof event.data === 'string') {
+                            window.interruptedBeforeText = window.interrupted === true;
+                            window.result = event.data;
+                        } else if (event.data.byteLength === 1 && new Uint8Array(event.data)[0] === 1) {
+                            window.interrupted = true;
+                        }
+                    };
                     await peer.setLocalDescription'''))
                 url = '/demo/companion/voice-offer'
                 body = {'sdp': offer['sdp'], 'epoch': 1}
@@ -52,6 +60,7 @@ def test_cloud_offer(monkeypatch):
                 }''', base64.b64encode((root / 'recall.pcm').read_bytes()).decode())
                 await page.wait_for_function('window.result', timeout=15000)
                 assert '昨天' in await page.evaluate('result')
+                assert await page.evaluate('window.interruptedBeforeText')
                 assert client.post(url, json=body).status_code == 409
                 state.update(mode_epoch=2)
                 assert client.post(url, json={**body, 'epoch': 2}).status_code == 200

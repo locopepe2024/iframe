@@ -30,7 +30,7 @@ class VoiceInput:
             return False
         return True
 
-    def feed(self, pcm: bytes):
+    def feed(self, pcm: bytes, on_interrupt=None):
         if not self.active():
             return None
         if len(pcm) != 640:
@@ -48,12 +48,14 @@ class VoiceInput:
             self.prefix.clear()
         self.frames.append(pcm)
         self.voiced += int(speaking)
+        if speaking and self.voiced == 30 and on_interrupt is not None:
+            on_interrupt()
         if len(self.frames) > 1500:
             self.frames.clear()
             self.voiced = 0
             self.discarding = True
             raise ValueError('Voice turn exceeded 30 seconds; please repeat in shorter phrases')
-        if self.quiet < 20:
+        if self.quiet < 25:
             return None
         frames, self.frames = self.frames, []
         voiced, self.voiced = self.voiced, 0
@@ -72,7 +74,7 @@ class VoiceInput:
             return receipt if self.active() else None
 
 
-async def receive_voice(track, voice, deliver):
+async def receive_voice(track, voice, deliver, on_interrupt=None):
     from av import AudioResampler
     from aiortc.mediastreams import MediaStreamError
 
@@ -102,7 +104,7 @@ async def receive_voice(track, voice, deliver):
             for chunk in resampler.resample(frame):
                 if not voice.active():
                     return
-                final = voice.feed(bytes(chunk.planes[0])[:chunk.samples * 2])
+                final = voice.feed(bytes(chunk.planes[0])[:chunk.samples * 2], on_interrupt)
                 if final is not None:
                     if len(pending) >= 2:
                         final.close()

@@ -126,7 +126,11 @@ def register_voice(router, account, connection, voice_state):
                     if live():
                         port.send(text)
 
-                task = asyncio.create_task(receive_voice(track, voice, deliver))
+                def interrupt():
+                    if live() and port.readyState == 'open':
+                        port.send(b'\x01')
+
+                task = asyncio.create_task(receive_voice(track, voice, deliver, interrupt))
                 try:
                     for tick in range(1800):
                         if not live() or not await asyncio.to_thread(permitted):

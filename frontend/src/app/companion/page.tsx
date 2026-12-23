@@ -260,7 +260,12 @@ function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;rec
                 const port=peer.createDataChannel('transcript');
                 port.onopen=()=>{if(live()){clearTimeout(timer);setState('live');}};
                 port.onclose=fail;
-                port.onmessage=event=>{if(live() && mic.current?.enabled && typeof event.data==='string') latest.current.receive(event.data,live);};
+                port.binaryType='arraybuffer';
+                port.onmessage=event=>{
+                    if (!live() || !mic.current?.enabled) return;
+                    if (typeof event.data==='string') latest.current.receive(event.data,live);
+                    else if (event.data instanceof ArrayBuffer && event.data.byteLength===1 && new Uint8Array(event.data)[0]===1) latest.current.interrupt();
+                };
                 peer.onconnectionstatechange=()=>{if(['failed','disconnected','closed'].includes(peer.connectionState)) fail();};
                 await peer.setLocalDescription(await peer.createOffer());
                 if (peer.iceGatheringState!=='complete') await new Promise<void>(resolve=>{
@@ -577,7 +582,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 <button type="button" className="min-h-11 shrink-0 px-2" disabled={syncing || busy} onClick={()=>void syncChat()}>{syncing?'同步中…':'同步对话'}</button>
             </div>}
             {agent && revision>0 && !memoryOpen && !needsSync && <VoiceBar key={agent.id} owner={owner} agent={agent.id} interrupt={()=>audio.stop()} receive={(text,live)=>{
-                if (audio.element.current && !audio.element.current.paused && /^(嗯+|哦+|对对|是的)[。！]?$/.test(text.trim())) return;
+                if (audio.element.current && !audio.element.current.paused && /^(嗯{1,3}|哦{1,3}|对{1,3}|是的|好|好的|没错)[。！!，,]?$/.test(text.trim())) return;
                 audio.stop();
                 if (!text.trim()) return;
                 if (pending || uncertain || stopping || syncing) return retainVoice(text);
