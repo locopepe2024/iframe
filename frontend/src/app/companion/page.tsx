@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { API_URL, api, authenticatedFetch, getApiKeyIdentity } from "@/lib/api";
 import MemorySettingsDialog from '@/components/modules/playground/MemorySettingsDialog';
 import { toast } from "@/store/toastStore";
+import { createVoiceCapture } from '@/lib/companionVoiceCapture';
 import { parsePerformance, useDialogueAudio } from "../tavern/performance";
 import { characterState, readEvent, relationshipPrompt, type Temperament } from '../tavern/relationship';
 
@@ -194,6 +195,83 @@ function DiaryPicker({chat,generate,close}:{chat:Chat;generate:(messages:number[
         </div></section>;
 }
 
+function VoiceBar({owner,agent,receive,interrupt}:{owner:string;agent:string;receive:(text:string,live:()=>boolean)=>void;interrupt:()=>void}) {
+    const path = `/${agent}/companion/voice-`;
+    const [available,setAvailable] = useState(false);
+    const [state,setState] = useState<'text'|'connecting'|'live'|'muted'>('text');
+    const end = useRef<null|(()=>void)>(null);
+    const mic = useRef<MediaStreamTrack|null>(null);
+    const latest = useRef({receive,interrupt});
+    useEffect(()=>{latest.current={receive,interrupt};});
+    useEffect(()=>{
+        const controller = new AbortController();
+        void request<{cloud:boolean}>(owner,path+'capability','GET',undefined,controller.signal)
+            .then(result=>{if (!controller.signal.aborted) setAvailable(result.cloud);}).catch(()=>{});
+        const leave = ()=>end.current?.();
+        window.addEventListener('pagehide',leave);
+        return ()=>{controller.abort();window.removeEventListener('pagehide',leave);leave();};
+    },[owner,path]);
+    if (!available) return null;
+    async function start() {
+        if (end.current || !window.confirm('允许本次通话将麦克风原声上传至云端识别吗？转写将自动发送并保存到对话，不会自动写入长期记忆。挂断后停止上传。')) return;
+        const capture = createVoiceCapture();
+        const mode = path+'mode';
+        let epoch = 0;
+        let closed = false;
+        const live = ()=>!closed && owner===getApiKeyIdentity();
+        const revoke = ()=>request(owner,mode,'PUT',{mode:'text',expected_epoch:epoch,operation_id:crypto.randomUUID()}).catch(()=>{});
+        const finish = ()=>{
+            if (closed) return;
+            closed=true;
+            clearTimeout(timer);
+            clearInterval(check);
+            capture.stop();
+            mic.current=null;
+            end.current=null;
+            latest.current.interrupt();
+            setState('text');
+            if (epoch) void revoke();
+        };
+        const fail = ()=>{if (!closed) {finish(); toast.error('语音连接已断开，可以继续打字。');}};
+        const timer = window.setTimeout(fail,30000);
+        const check = window.setInterval(()=>{if (!live()) finish();},500);
+        end.current=finish;
+        setState('connecting');
+        try {
+            const current = await request<{mode_epoch:number}>(owner,mode);
+            if (!live()) return finish();
+            epoch = (await request<{mode_epoch:number}>(owner,mode,'PUT',{mode:'cloud',expected_epoch:current.mode_epoch,operation_id:crypto.randomUUID(),audio_allowed:true})).mode_epoch;
+            if (closed) return void revoke();
+            const started = await capture.start({sessionId:agent,epoch},async()=>true,live,async peer=>{
+                mic.current=peer.getSenders()[0].track;
+                mic.current?.addEventListener('ended',fail,{once:true});
+                const port=peer.createDataChannel('transcript');
+                port.onopen=()=>{if(live()){clearTimeout(timer);setState('live');}};
+                port.onclose=fail;
+                port.onmessage=event=>{if(live() && mic.current?.enabled && typeof event.data==='string') latest.current.receive(event.data,live);};
+                peer.onconnectionstatechange=()=>{if(['failed','disconnected','closed'].includes(peer.connectionState)) fail();};
+                await peer.setLocalDescription(await peer.createOffer());
+                if (peer.iceGatheringState!=='complete') await new Promise<void>(resolve=>{
+                    const timeout=window.setTimeout(resolve,3000);
+                    peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete'){clearTimeout(timeout);resolve();}};
+                });
+                if(!live()) return;
+                const answer=await request<RTCSessionDescriptionInit>(owner,path+'offer','POST',{epoch,sdp:peer.localDescription?.sdp});
+                if(live()) await peer.setRemoteDescription(answer);
+            });
+            if(!started) fail();
+        } catch {fail();}
+    }
+    return <div className="flex shrink-0 flex-wrap items-center gap-x-3 text-sm">
+        {state==='text' ? <button className="min-h-11" onClick={()=>void start()}>文字＋语音 · 云端</button> : <>
+            <span role="status">{state==='connecting'?'正在连接…':state==='muted'?'已静音':'正在听'}</span>
+            {state!=='connecting' && <><button className="min-h-11" onClick={()=>{if(mic.current){mic.current.enabled=state==='muted';setState(mic.current.enabled?'live':'muted');}}}>{state==='muted'?'开麦':'静音'}</button>
+            <button className="min-h-11" onClick={interrupt}>停止朗读</button></>}
+            <button className="min-h-11" onClick={()=>end.current?.()}>挂断</button>
+        </>}
+    </div>;
+}
+
 function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;session:Session}|null; leave:()=>void}) {
     const [agent,setAgent] = useState(current?.agent);
     const [revision,setRevision] = useState(current?.session.revision ?? 0);
@@ -338,9 +416,10 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         catch (error) { toast.error(error instanceof Error ? error.message : '操作失败，请重试。'); }
         finally { setBusy(false); }
     }
-    async function send() {
-        if (!question.trim() || (busy && !canAppend) || pending || owner !== getApiKeyIdentity() || !agent) return;
-        const text = [inFlight,question.trim()].filter(Boolean).join('\n');
+    async function send(transcript?:string, live?:()=>boolean) {
+        const message = (transcript ?? question).trim();
+        if (!message || (busy && !canAppend) || pending || owner !== getApiKeyIdentity() || !agent) return;
+        const text = [inFlight,message].filter(Boolean).join('\n');
         if (text.length > 4000) return toast.error('本轮内容较长，请等保存后再发送补充。');
         active.current?.abort();
         if (running.current && !(await cancelRunning())) return;
@@ -348,7 +427,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         active.current = controller;
         const stale = () => controller.signal.aborted || owner !== getApiKeyIdentity();
         setInFlight(text);
-        setQuestion('');
+        if (!transcript) setQuestion('');
         setBusy(true);
         const {voice,...persona} = chat.profile;
         try {
@@ -361,7 +440,10 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             sentAt.current = new Date().toISOString();
             try {
                 const receipt = await request<TurnReceipt>(owner,'/'+agent.id+'/companion/turn','POST',sent,AbortSignal.any([controller.signal,AbortSignal.timeout(120000)]));
-                if (!stale()) acceptReceipt(receipt,sent);
+                if (!stale()) {
+                    acceptReceipt(receipt,sent);
+                    if (live?.() && voice && receipt.turn.reply) void audio.speak(audio.stop(),receipt.turn.reply,voice,receipt.turn.emotion,()=>{});
+                }
             } catch (error) {
                 if (stale()) return;
                 if (error instanceof EvidenceRejected || error instanceof RevisionConflict || error instanceof TurnRejected) throw error;
@@ -437,6 +519,14 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 <button type="button" className="min-h-11" onClick={()=>setQuestion("我想讲一段回忆。请从一个简单的问题开始，一次只问一件事。")}>引导我回忆</button>
                 {chat.turns.length > 0 && <button type="button" className="min-h-11" onClick={()=>setDiary(true)}>整理成日记</button>}
             </div>}
+            {agent && revision>0 && !memoryOpen && <VoiceBar key={agent.id} owner={owner} agent={agent.id} interrupt={()=>audio.stop()} receive={(text,live)=>{
+                if (audio.element.current && !audio.element.current.paused && /^(嗯+|哦+|对对|是的)[。！]?$/.test(text.trim())) return;
+                audio.stop();
+                if (busy || pending || active.current || question) {
+                    setQuestion(draft=>[draft,text].filter(Boolean).join('\n'));
+                    toast.error('转写已放入输入框，请确认后发送。');
+                } else void send(text,live);
+            }}/>}
             {audio.status && <p role="status">{audio.status}</p>}
             {audio.clip && <audio ref={audio.element} aria-label="伴侣对白" controls src={audio.clip.url} onPlaying={()=>audio.clip?.report("playing")} onEnded={()=>audio.clip?.report("completed")} onError={()=>audio.clip?.report("failed")} />}
             <form className="flex shrink-0 items-end gap-2" onSubmit={event=>{event.preventDefault();void send();}}><textarea className={input} aria-label="消息" placeholder="聊点什么…" disabled={stopping || (!isWriter && (busy || !!pending))} maxLength={4000} value={question} onChange={event=>setQuestion(event.target.value)}/><button className="min-h-11 shrink-0 rounded-lg bg-primary px-4" disabled={(busy && !canAppend) || !!pending || !question.trim()}>发送</button></form>
