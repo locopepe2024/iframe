@@ -1,4 +1,4 @@
-{"id":"D2","split":"dev","intent":"story","narrating":true,"open_event":true,"action":"continue","context":"几位同行跟我说，又想动笔了。","preferred":"后来呢？"}
+{"id":"D2","split":"dev","intent":"story","narrating":true,"open_event":true,"action":"continue","context":"我都走到检票口了，才发现票买成了明天的。","preferred":"哎，就差这一天。"}
 {"id":"D3","split":"dev","intent":"interview","narrating":false,"open_event":false,"action":"probe","context":"其实我也不想专职写。","preferred":"你说自己也不想，这个想法是怎么来的？"}
 {"id":"D5","split":"dev","intent":"story","narrating":false,"open_event":false,"action":"listen","context":"我怕写不准他们。","preferred":"嗯，你在意的是把人写准。"}
 {"id":"D6","split":"dev","intent":"interview","narrating":true,"open_event":false,"action":"probe","context":"我小时候隔几年才见父母一次。","preferred":"有没有哪一次见面，你还记得？"}

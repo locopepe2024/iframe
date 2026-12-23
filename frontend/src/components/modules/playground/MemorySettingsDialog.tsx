@@ -6,8 +6,48 @@ import { agentRequest } from '@/lib/api';
 
 type Memory = { id: string; content: string; source_quote: string; revision?: number };
 type Candidate = { content: string; category: string; source_session_id: string; source_message_id: string; source_quote: string };
+type ExtractionResult = { candidates: Candidate[]; reason?: 'candidates_found' | 'no_history' | 'no_match' | 'already_confirmed'; scanned_turns?: number; scanned_sessions?: number };
 
 type Scope = {id:string; name:string; enabled:boolean};
+type RevisionHistory = {
+  revision: number;
+  original_quote: string | null;
+  versions: { revision: number; content: string; replaced_at: string }[];
+};
+
+function MemoryHistory({ path, revision }: { path: string; revision: number }) {
+  const [history, setHistory] = useState<RevisionHistory>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const load = async () => {
+    if (loading || history) return;
+    setLoading(true);
+    setError('');
+    try {
+      const result = await agentRequest<RevisionHistory>(path + '/history');
+      if (result.revision !== revision) setError('记忆已更新，请重新打开记忆设置。');
+      else setHistory(result);
+    } catch {
+      setError('读取失败，请收起后重新展开。');
+    } finally { setLoading(false); }
+  };
+  return <details className="w-full break-words text-text-muted" onToggle={event => {
+    if (event.currentTarget.open) void load();
+  }}>
+    <summary className="cursor-pointer py-2">更正记录 · 当前第 {revision} 版</summary>
+    <p role="status">{loading ? '读取中…' : error}</p>
+    {history && <div className="space-y-2">
+      <p>以下旧版不参与长期记忆召回。删除记忆会同时删除更正记录。</p>
+      {history.versions.map(version => <div key={version.revision}>
+        <p>第 {version.revision} 版 · {new Date(version.replaced_at.replace(' ', 'T') + 'Z').toLocaleString()} 被替换</p>
+        <p className="whitespace-pre-wrap text-foreground">{version.content}</p>
+      </div>)}
+      {history.versions.length < revision - 1 && <p>部分早期版本未留存。</p>}
+      {history.original_quote && <p>最初来源（非当前依据）：{history.original_quote}</p>}
+    </div>}
+  </details>;
+}
+
 export default function MemorySettingsDialog({onClose,initialAgent}: {onClose:()=>void;initialAgent?:Scope}) {
   const [agents,setAgents] = useState<Scope[]>([]);
   const [selected,setSelected] = useState(initialAgent?.id ?? 'default');
@@ -32,6 +72,7 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [extractionStatus, setExtractionStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const loadErrorLabel = t('memoryLoadFailed');
@@ -62,8 +103,13 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
   const extract = async () => {
     setBusy(true); setError('');
     try {
-      const result = await agentRequest<{ candidates: Candidate[] }>(prefix+'/memories/extract', 'POST');
+      const result = await agentRequest<ExtractionResult>(prefix+'/memories/extract', 'POST');
       setCandidates(result.candidates);
+      setExtractionStatus(result.candidates.length ? '' : result.reason === 'no_history'
+        ? t('memoryCandidatesNoHistory')
+        : result.reason === 'already_confirmed'
+          ? t('memoryCandidatesAlreadyConfirmed')
+          : t('memoryCandidatesNoMatch'));
     } catch { setError(t('memoryActionFailed')); }
     finally { setBusy(false); }
   };
@@ -98,6 +144,7 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
       </div>
       {selector}
       <p className="mt-2 text-xs leading-5 text-text-muted">{personal?'仅管理这位助理的记忆。关闭后保留已保存内容，近期对话仍会使用。':t('memorySettingsDescription')}</p>
+      <p className="mt-1 text-xs leading-5 text-text-muted">{t('memorySaveDescription')}</p>
       {personal && <form className="mt-3 flex gap-2" onSubmit={async event=>{
         event.preventDefault(); if (busy || !note.trim()) return;
         setBusy(true);setError('');
@@ -114,6 +161,7 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
           <h3 className="text-xs font-medium text-foreground">{t('confirmedMemories')}</h3>
           <button type="button" disabled={busy} onClick={() => { void extract(); }} className="min-h-9 rounded-lg border border-glass-border px-2 text-xs text-text-secondary hover:text-primary disabled:opacity-50">{t('extractMemoryCandidates')}</button>
         </div>
+        {extractionStatus && <p role="status" className="mb-2 rounded-lg bg-surface-inset p-2 text-xs leading-5 text-text-muted">{extractionStatus}</p>}
         {candidates.map(candidate => <div key={`${candidate.source_message_id}-${candidate.source_quote}`} className="mb-2 rounded-lg bg-surface-inset p-2 text-xs">
           <p>{candidate.content}</p><p className="mt-1 text-text-muted">{t('memorySource')}{candidate.source_quote}</p>
           <button type="button" disabled={busy} onClick={() => { void save(candidate); }} className="mt-2 min-h-8 rounded-md bg-primary/15 px-2 text-primary disabled:opacity-50">{t('confirmMemory')}</button>
@@ -122,6 +170,8 @@ function MemoryPanel({scope,onClose,selector}:{scope:string;onClose:()=>void;sel
           {memory.source_quote && <p className="w-full break-words text-text-muted">{t('memorySource')}{memory.source_quote}</p>}
           <input aria-label={t('editMemory')} defaultValue={memory.content} key={`${memory.id}:${memory.content}`} onBlur={event => { void edit(memory, event.target.value); }} className="min-w-0 flex-1 bg-transparent text-foreground outline-none focus:ring-1 focus:ring-primary" />
           <button type="button" disabled={busy} onClick={() => { void remove(memory.id); }} className="min-h-8 px-2 text-text-muted hover:text-status-failed-fg disabled:opacity-50">{t('delete')}</button>
+          {personal && memory.revision && memory.revision > 1 && <MemoryHistory key={memory.revision}
+            path={`${prefix}/memories/${memory.id}`} revision={memory.revision} />}
         </div>)}
       </div>
     </section>

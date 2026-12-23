@@ -4,6 +4,229 @@ from dataclasses import asdict
 import pytest
 
 from src.apps.interview_policy import Narrative
+from src.apps.personal_agents import NarrativeSnapshot, clarification_sources
+
+
+def test_listen_across_refresh_until_speaker_hands_back_floor():
+    signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='story',
+                  narrating=True, open_event=True, participation='reply', awaiting_finish=False)
+    state, decision = Narrative().advance(['先听我讲完，别问。'], lambda *_: json.dumps(signal))
+    assert state.awaiting_finish and decision.participation == 'wait'
+    state = Narrative(**dict(NarrativeSnapshot(**asdict(state))))
+    for text in ['台下的人先唱了起来，我就跟着唱完了。', '他说：“我讲完了。”', '如果我说完了，你就可以问。']:
+        state, decision = state.advance([text], lambda *_: json.dumps(dict(signal, transition='close')))
+        assert state.awaiting_finish and decision.participation == 'wait'
+    state, decision = state.advance(['讲完啦。你听到这儿有什么感觉？'], lambda *_: json.dumps(dict(signal, intent='opinion')))
+    assert not state.awaiting_finish and decision.participation == 'reply'
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('我跟着他们唱完了。', 'wait'), ('她问：“你怎么看？”', 'wait'), ('我还没说完。', 'wait'),
+    ('我讲完了，你说吧。', 'reply'), ('讲完啦。你听到这儿有什么感觉？', 'reply'),
+    ('你知道吗，那时台下还有个人。', 'wait'), ('你知道吗，我还想接着讲。', 'wait'),
+    ('你知道吗，那时台下还有个人。你怎么看？', 'reply'),
+])
+def test_explicit_listening_survives_misclassified_opinion(text, expected):
+    signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='opinion',
+                  narrating=False, open_event=False, participation='reply', awaiting_finish=False)
+    state, decision = Narrative(awaiting_finish=True).advance([text], lambda *_: json.dumps(signal))
+    assert decision.participation == expected
+    assert state.awaiting_finish == (expected == 'wait')
+
+
+def test_interview_reaction_needs_current_evidence_and_permission():
+    signal = dict(topic='旅行', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='keep', interview_reaction='鞋跑丢了')
+    def replay(text, **changes):
+        return Narrative().advance([text], lambda *_: json.dumps(dict(signal, **changes)))
+
+    text = '赶车时鞋跑丢了，哈哈。'
+    state, decision = replay(text)
+    assert decision.action == 'share' and decision.participation == 'reply' and not decision.focus
+    assert '不提问' in state.guidance(decision, {})
+    assert replay(text + '继续问我。')[1].action == 'probe'
+    assert replay('没赶上车。')[1].action == 'probe'
+    assert replay(text, floor='held')[1].participation == 'wait'
+    assert replay(text, mode='quiet')[1].participation == 'silent'
+
+
+@pytest.mark.parametrize('trait,motive', [('analytical', 'fact'), ('empathy', 'emotion'), ('sociability', 'relationship')])
+def test_interview_personality_ranks_same_evidence(trait, motive):
+    text = '我还换过大概六所学校。'
+    candidates = [dict(motive=kind, stimulus='六所学校', target=goal, goal=goal, salience=4, explicit=False)
+                  for kind, goal in [('fact', '原因'), ('emotion', '感受'), ('relationship', '同学关系')]]
+    signal = dict(topic='学校', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='offer', candidates=candidates,
+                  temperament=dict(sensitivity=50, tolerance=50, curiosity=75, **{trait: 95}))
+    state, decision = Narrative().advance([text], lambda *_: json.dumps(signal), trait)
+    assert decision.focus and decision.focus.motive == motive
+    signal['temperament'].update(curiosity=30, restraint=90)
+    state, decision = Narrative().advance([text], lambda *_: json.dumps(signal), trait)
+    assert decision.action == 'share' and state.pending and state.pending.motive == motive
+
+
+def test_interview_feeling_competes_with_question_without_losing_it():
+    text = '其实那天特别想家，后来我找邻居借了口锅。'
+    signal = dict(topic='搬家', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='offer', feeling_quote='特别想家',
+                  behaviors=dict(comfort=80, ask=80), preferences=dict(emotion=3, relationship=1),
+                  candidates=[dict(stimulus='找邻居借了口锅', target='邻居', goal='邻居的反应',
+                                   motive='relationship', salience=5, explicit=False)])
+
+    def replay(message, **changes):
+        return Narrative().advance([message], lambda *_: json.dumps(dict(signal, **changes)))
+
+    state, decision = replay(text)
+    assert decision.action == 'comfort' and not decision.focus and state.pending
+    assert '不提问' in state.guidance(decision, {})
+    assert replay(text, feeling_quote='很委屈')[1].action == 'ask'
+    assert replay(text, preferences=dict(emotion=0, relationship=3))[1].action == 'ask'
+    assert replay(text + '继续问我。')[1].action == 'ask'
+    assert replay(text, floor='held')[1].participation == 'wait'
+
+
+def test_interview_pauses_after_actual_questions_but_respects_invitation():
+    state = Narrative(current='项目', topics={'项目': 'open'})
+    turns = ['上学时做过项目。', '做了什么？', '风洞。', '怎么调速的？', '我烧了好几根保险丝。']
+    signal = dict(topic='项目', transition='follow', mode='keep', intent='interview', participation='reply',
+                  floor='yielded', narrating=False, open_event=False, operation='offer',
+                  candidates=[dict(stimulus='保险丝', target='保险丝', goal='如何处理',
+                                   motive='fact', salience=5, explicit=False)])
+
+    def replay(history):
+        return state.advance(history, lambda *_: json.dumps(signal))
+
+    updated, decision = replay(turns)
+    assert decision.action == 'share' and updated.pending and not decision.focus
+    assert '不提问' in updated.guidance(decision, {})
+    assert replay([*turns[:-1], turns[-1] + '继续问我。'])[1].action == 'ask'
+    assert replay([*turns[:3], '原来是风洞啊。', turns[-1]])[1].action == 'ask'
+    signal.update(operation='keep', candidates=[], behaviors=dict(share=90, ask=35))
+    history = [*turns, '后来呢？', '后来又试了几次。']
+    retained, reaction = updated.advance(history, lambda *_: json.dumps(signal))
+    assert reaction.action == 'share' and retained.pending == updated.pending
+
+
+def test_optional_listen_leaves_room_after_one_response():
+    signal = dict(topic='登台', transition='follow', mode='keep', floor='yielded', intent='story', operation='keep',
+                  narrating=True, open_event=True, participation='reply', behaviors={'listen': 95})
+    turns = ['今天想跟你聊聊第一次登台。']
+    state, decision = Narrative().advance(turns, lambda *_: json.dumps(signal))
+    assert decision.turn_reason == 'light_reply' and '不追问' in state.guidance(decision, {})
+    turns.extend(['好啊，我听着。', '麦克风没声了。'])
+    assert state.advance(turns, lambda *_: json.dumps(signal))[1].participation == 'silent'
+    for floor in ('held', 'uncertain'):
+        assert Narrative().advance(turns, lambda *_: json.dumps(dict(signal, floor=floor)))[1].participation == 'wait'
+
+
+def test_year_conflict_and_answer_survive_history_window():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯，我在听。', '我家第一次搬家是在1998年。我讲完了，你想问些什么？']
+    signal = dict(topic='搬家', transition='close', mode='keep', floor='yielded', intent='interview',
+                  narrating=False, open_event=False, participation='reply')
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert decision.question_trace['clarification'] == 'selected'
+    assert decision.focus.target == state.questions[0].target
+    answer = '我刚才说错了，1995年是第一次，1998年是第二次。'
+    turns.extend(['第一次是哪一年？', answer])
+    signal.update(intent='story', transition='follow', behaviors={'ask': 100}, operation='release',
+                  question_updates=[dict(index=0, action='answered', evidence=answer)])
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert not decision.focus and decision.question_trace['clarification'] == 'acknowledged'
+    assert not state.questions and not state.pending
+    state = Narrative(**dict(NarrativeSnapshot.model_validate_json(NarrativeSnapshot(**asdict(state)).model_dump_json())))
+    turns.extend(['明白了。'] + ['继续。', '嗯。'] * 9 + ['第一次是哪年？'])
+    def recall(prompt, history):
+        assert answer not in history and answer in prompt
+        return json.dumps({**signal, 'intent': 'opinion', 'question_updates': []})
+    state, decision = state.advance(turns, recall)
+    assert clarification_sources(state)[0]['content'] == answer
+    assert not decision.focus
+
+
+@pytest.mark.parametrize('text', ['我家第二次搬家是在1998年。', '我第一次搬家是在1998年。',
+                                  '我家第一次搬家是在1998年吗？', '我家第一次搬家是在1998年。刚才说错了。'])
+def test_year_difference_alone_does_not_create_clarification(text):
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    signal = dict(topic='搬家', transition='follow', mode='keep', intent='story', narrating=True, open_event=True)
+    state, _ = state.advance(['我家第一次搬家是在1995年。', '嗯。', text], lambda *_: json.dumps(signal))
+    assert not state.questions
+
+
+def test_same_name_is_an_identity_question_not_a_confirmed_link():
+    state = Narrative(current='小林', topics={'小林': 'open'})
+    turns = ['小林是我小学同桌。', '嗯。', '小林是我们厂新来的师傅。你能确定我说的是同一个人吗？']
+    signal = dict(topic='小林', transition='follow', mode='keep', floor='yielded', intent='opinion', narrating=False,
+                  open_event=False, participation='reply',
+                  clarification=dict(quote=turns[-1], previous=turns[0], aspect='是否同一人'))
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert decision.question_trace['clarification'] == 'deferred' and not decision.focus
+    assert len(state.questions) == 1 and state.questions[0].target.endswith('”是否同一个人')
+
+
+def test_user_owned_open_question_is_retained():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯。', '我一直想弄清那次搬家为什么突然发生。']
+    signal = dict(topic='搬家', transition='follow', mode='keep', floor='yielded', intent='story', narrating=False,
+                  open_event=False, participation='reply', open_question={
+                      'quote': turns[-1], 'target': '那次搬家突然发生的原因'})
+    state, _ = state.advance(turns, lambda *_: json.dumps(signal))
+    assert len(state.questions) == 1 and state.questions[0].origin == 'user'
+
+
+def test_paused_conflict_waits_for_user_to_resume_and_explain():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯。', '我家第一次搬家是在1998年。说到这儿我很难受，先别问，让我缓缓。']
+    signal = dict(topic='搬家', transition='pause', mode='keep', floor='held', intent='listen', narrating=False,
+                  open_event=False, participation='silent', clarification=dict(quote='我家第一次搬家是在1998年。',
+                  previous=turns[0], aspect='年份'))
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert decision.participation == 'wait' and not decision.focus and not state.pending
+    assert decision.question_trace['clarification'] == 'deferred' and not clarification_sources(state)
+    state = Narrative(**dict(NarrativeSnapshot.model_validate_json(NarrativeSnapshot(**asdict(state)).model_dump_json())))
+    assert state.questions[0].target.endswith('的时间')
+    turns.extend(['', '接着聊搬家吧，第一次是1995年，第二次才是1998年。'])
+    signal.update(transition='resume', floor='yielded', participation='reply', clarification=None,
+                  question_updates=[dict(index=0, action='answered', evidence=turns[-1])])
+    state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+    assert not state.questions and not decision.focus and clarification_sources(state)[0]['content'] == turns[-1]
+
+
+def test_repeated_corrections_acknowledge_only_the_latest_answer():
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    turns = ['我家第一次搬家是在1995年。', '嗯。', '我家第一次搬家是在1998年。']
+    signal = dict(topic='搬家', transition='follow', mode='keep', floor='yielded', intent='story', narrating=False,
+                  open_event=False, participation='reply', behaviors={'listen': 70, 'ask': 10})
+    state, _ = state.advance(turns, lambda *_: json.dumps(signal))
+    target = state.questions[0].target
+    turns.extend(['第一次是哪年？', '第一次是1998年。'])
+    state, _ = state.advance(turns, lambda *_: json.dumps(dict(signal, question_updates=[
+        dict(index=0, action='answered', evidence=turns[-1])])))
+    for correction in ['我又记错了，第一次搬家其实是1997年。', '翻了日记，再更正一下，第一次搬家是1996年。']:
+        turns.extend(['明白了。', correction])
+        signal.update(clarification_updates=[dict(target=target, action='corrected', evidence=correction)])
+        state, decision = state.advance(turns, lambda *_: json.dumps(signal))
+        assert decision.participation == 'reply' and decision.question_trace['clarification'] == 'acknowledged'
+        assert not decision.focus and not state.questions
+        assert [source['content'] for source in clarification_sources(state)] == [correction]
+
+
+def test_year_conflict_never_interrupts_quiet_mode():
+    state = Narrative(current='搬家', topics={'搬家': 'open'}, quiet=True)
+    signal = dict(topic='搬家', transition='follow', mode='keep', floor='yielded', intent='story', narrating=True, open_event=True)
+    state, decision = state.advance(['我家第一次搬家是在1995年。', '', '我家第一次搬家是在1998年。'], lambda *_: json.dumps(signal))
+    assert decision.participation == 'silent' and not decision.focus
+    assert state.questions[0].clarification
+
+
+@pytest.mark.parametrize('ending', ['别问了。', '她说：“你想问些什么？”', '不要问年份。你想问些什么？'])
+def test_closing_story_is_not_automatically_an_invitation(ending):
+    state = Narrative(current='搬家', topics={'搬家': 'open'})
+    signal = dict(topic='搬家', transition='close', mode='keep', floor='yielded', intent='interview',
+                  narrating=False, open_event=False, participation='reply')
+    state, decision = state.advance(['我家第一次搬家是在1995年。', '嗯。', '我家第一次搬家是在1998年。' + ending],
+                                    lambda *_: json.dumps(signal))
+    assert state.topics['搬家'] == 'closed' and not state.questions and not decision.focus
 
 
 def step(state, topic, transition='follow', mode='keep', **changes):

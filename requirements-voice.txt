@@ -1,0 +1,4 @@
+aiortc==1.18.0
+sherpa-onnx==2.0.4
+webrtcvad-wheels==2.0.14.post1
+numpy>=1.26,<3

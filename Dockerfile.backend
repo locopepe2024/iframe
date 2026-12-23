@@ -10,6 +10,8 @@ WORKDIR /app
 # Copy and install Python dependencies (excluding pywebview)
 COPY requirements-docker.txt requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-voice.txt requirements-voice.txt
+RUN pip install --no-cache-dir -r requirements-voice.txt && python -c 'import aiortc, sherpa_onnx, webrtcvad, numpy'
 
 # Copy application code
 COPY src/ src/

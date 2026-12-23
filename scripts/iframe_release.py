@@ -23,6 +23,8 @@ OUTPUT = Path("/srv/lumenx/output")
 STATIC = Path("/srv/lumenx/chat-static")
 RELEASES = Path("/srv/lumenx/iframe-static-releases")
 ENV_FILE = Path("/srv/lumenx/repo/.env")
+VOICE_MODEL = Path('/srv/lumenx/models/sensevoice-zh-v1')
+VOICE_MOUNT = '/opt/iframe/sensevoice'
 NETWORK = "lumenx-net"
 BACKEND_PORT = 17177
 CANDIDATE_PORT = 17178
@@ -109,6 +111,7 @@ def verify_topology(backend, frontend):
         raise RuntimeError("Unexpected backend output mount")
     extra = [mount for mount in mounts if mount["Destination"] != "/app/output"]
     allowed_extra = {
+        (str(VOICE_MODEL), VOICE_MOUNT),
         (str(KNOWLEDGE_SECRETS), KNOWLEDGE_MOUNT),
         (str(REVIEW_CONFIG), REVIEW_CONFIG_MOUNT),
         (str(DIRECTOR_SSH), DIRECTOR_SSH_MOUNT),
@@ -268,9 +271,33 @@ def knowledge_runtime(env_path):
     return True
 
 
+def voice_runtime(env_path):
+    settings = {}
+    for line in env_path.read_text().splitlines():
+        key, _, value = line.partition('=')
+        if key.startswith('IFRAME_VOICE_'):
+            settings[key] = value.strip()
+    owners = settings.get('IFRAME_VOICE_OWNERS', '')
+    if owners:
+        if any(not owner.strip() or '*' in owner or owner != owner.strip() for owner in owners.split(',')):
+            raise RuntimeError('Expected explicit voice test owners')
+        if not all(settings.get('IFRAME_VOICE_' + field) for field in ('TURN_URL', 'TURN_USER', 'TURN_PASSWORD', 'STUN_URL')):
+            raise RuntimeError('Incomplete companion relay settings')
+    if not owners and not VOICE_MODEL.exists():
+        return []
+    if VOICE_MODEL.is_symlink() or not VOICE_MODEL.is_dir():
+        raise RuntimeError('Missing voice model directory')
+    for name in ('model.int8.onnx', 'tokens.txt'):
+        source = VOICE_MODEL / name
+        if source.is_symlink() or not source.is_file() or not source.stat().st_size:
+            raise RuntimeError('Incomplete voice model')
+    return ['-v', f'{VOICE_MODEL}:{VOICE_MOUNT}:ro', '-e', f'IFRAME_SENSEVOICE_DIR={VOICE_MOUNT}']
+
+
 def create_backend(name, image, env_path, output, host_port, *, restart=False):
     args = ["docker", "create", "--name", name, "--network", NETWORK, "--network-alias", "backend" if restart else name,
             "--env-file", str(env_path), "-v", f"{output}:/app/output", "-p", f"127.0.0.1:{host_port}:17177"]
+    args += voice_runtime(env_path)
     if knowledge_runtime(env_path):
         args += ["-v", f"{KNOWLEDGE_SECRETS}:{KNOWLEDGE_MOUNT}:ro"]
     if REVIEW_CONFIG.is_file():
