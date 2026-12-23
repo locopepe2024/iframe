@@ -522,7 +522,7 @@ class MemorySwitch(BaseModel):
 
 
 class VoiceModeChange(BaseModel):
-    mode: str = Field(pattern='^(cloud|hybrid)$')
+    mode: str = Field(pattern='^(text|cloud|hybrid)$')
     expected_epoch: int = Field(ge=0)
     operation_id: str = Field(min_length=1, max_length=100, pattern=r'^\S+$')
     audio_allowed: bool = False
@@ -615,6 +615,9 @@ def routes(database):
         with connection(owner) as db:
             return create_instance(db, owner, body.name)
 
+    from .companion_rtc import register_voice
+    register_voice(router, account, connection, voice_state)
+
     @router.get('/{agent}/companion/voice-mode')
     def current_voice_mode(agent: str, owner=Depends(account)):
         with connection(owner, agent) as db:
@@ -635,6 +638,8 @@ def routes(database):
                 return {'mode': previous[1], 'mode_epoch': previous[2]}
             if body.expected_epoch != current['mode_epoch']:
                 raise HTTPException(409, '语音模式已变化，请刷新状态')
+            if body.mode == 'text' and (body.audio_allowed or body.transcript_allowed):
+                raise HTTPException(422, '文字模式无需语音授权')
             if body.mode == 'cloud' and not body.audio_allowed:
                 raise HTTPException(412, '请先允许上传语音')
             if body.mode == 'hybrid' and not (body.local_ready and body.transcript_allowed):

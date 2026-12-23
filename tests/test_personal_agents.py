@@ -229,6 +229,12 @@ def check_voice_switch(client, first, second, identity, restored):
     assert client.put(path, json=cloud).json() == {'mode': 'cloud', 'mode_epoch': 2}
     assert client.put(path, json=hybrid).json() == receipt
     assert client.get(path).json() == {'mode': 'cloud', 'mode_epoch': 2}
+    assert client.post(first + '/companion/voice-offer', json={'epoch': 2, 'sdp': 'invalid'}).status_code == 403
+    revoke = {'mode': 'text', 'operation_id': 'end-call', 'expected_epoch': 2}
+    assert client.put(path, json={**revoke, 'audio_allowed': True}).status_code == 422
+    assert client.put(path, json=revoke).json() == {'mode': 'text', 'mode_epoch': 3}
+    assert client.put(path, json=cloud).status_code == 200
+    assert client.get(path).json() == {'mode': 'text', 'mode_epoch': 3}
     assert client.get(first + '/companion').json() == restored
     identity.owner_profile_id = 'other'
     assert client.get(path).status_code == 404
@@ -350,6 +356,12 @@ def check_draft_generation(client, monkeypatch, agent_api):
     assert '我问她要微信' in answer.json()['turn']['reply']
     assert client.post(dated_path + '/turn', json=query).json() == answer.json()
     assert len(client.get(dated_path).json()['turns']) == 2
+
+    from pathlib import Path
+    import os
+    if model_dir := os.getenv('IFRAME_VOICE_REPLAY_DIR'):
+        from tests.voice_recall_replay import replay
+        replay(client, dated_path, Path(model_dir))
 
     def concurrent_model(body, ctx):
         if '第一人称正文' in body.messages[0].content:
