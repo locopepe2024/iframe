@@ -82,7 +82,7 @@ async function request<T>(owner:string, path:string, method='GET', data?:unknown
     if (path.endsWith('/companion/turn') && response.status === 410) throw new TurnRejected('本轮已取消。');
     if (path.endsWith('/companion/diary') && response.status===422) throw new Error('请检查素材是否为空或过长，必要时分批选择。');
     if (response.status === 412) throw new EvidenceRejected('记忆依据不足或授权已变更，已保留输入，请重新发送。');
-    if (response.status === 409) throw new RevisionConflict('对话已在其他页面更新，请重新打开助理。');
+    if (response.status === 409) throw new RevisionConflict('对话状态已变化，请核对最新记录。');
     if (!response.ok) throw new Error('操作失败，请重试。');
     const result = await response.json();
     if (owner !== getApiKeyIdentity()) throw new Error('账户已切换');
@@ -286,6 +286,8 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
     const [diary,setDiary] = useState(false);
     const [editing,setEditing] = useState(!profile.name);
     const [question,setQuestion] = useState("");
+    const [needsSync,setNeedsSync] = useState(false);
+    const [syncing,setSyncing] = useState(false);
     const [busy,setBusy] = useState(false);
     const [inFlight,setInFlight] = useState('');
     const sentAt = useRef<string | undefined>(undefined);
@@ -358,6 +360,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             return status.cancelled;
         } catch (error) {
             if (error instanceof RevisionConflict) {
+                setNeedsSync(true);
                 running.current = null;
                 setQuestion(draft=>[sent.question,draft].filter(Boolean).join('\n'));
                 setInFlight('');
@@ -416,7 +419,24 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         catch (error) { toast.error(error instanceof Error ? error.message : '操作失败，请重试。'); }
         finally { setBusy(false); }
     }
+    async function syncChat() {
+        if (!agent || syncing || busy || active.current) return;
+        setSyncing(true);
+        try {
+            const latest = await request<Session>(owner,'/'+agent.id+'/companion','GET',undefined,AbortSignal.timeout(15000));
+            if (owner !== getApiKeyIdentity()) return;
+            if (!latest.profile || !Array.isArray(latest.turns) || !Number.isInteger(latest.revision) || latest.revision < revision) throw new Error();
+            setRevision(latest.revision);
+            setChat(latest);
+            setProfile(latest.profile);
+            setNeedsSync(false);
+            toast.success('对话已同步。请核对最近的消息，再决定是否发送草稿。');
+        } catch {
+            toast.error('同步失败，输入已保留，请再次同步。');
+        } finally { setSyncing(false); }
+    }
     async function send(transcript?:string, live?:()=>boolean) {
+        if (needsSync || syncing) return;
         const message = (transcript ?? question).trim();
         if (!message || (busy && !canAppend) || pending || owner !== getApiKeyIdentity() || !agent) return;
         const text = [inFlight,message].filter(Boolean).join('\n');
@@ -460,7 +480,8 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
         throw new Error('请先保存助理资料。');
         } catch (error) { if (!stale()) {
             setQuestion(draft=>[text,draft].filter(Boolean).join('\n'));
-            toast.error(error instanceof TurnRejected ? `${error.message} 已保留输入。` : error instanceof Error ? `${error.message} 已保留输入，请重试。` : "对话未完成，已保留输入，请重试。");
+            if (error instanceof RevisionConflict) setNeedsSync(true);
+            else toast.error(error instanceof TurnRejected ? `${error.message} 已保留输入。` : error instanceof Error ? `${error.message} 已保留输入，请重试。` : "对话未完成，已保留输入，请重试。");
         } }
         finally { if (active.current === controller) { setInFlight(''); setBusy(false); active.current=null; } }
     }
@@ -519,7 +540,11 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
                 <button type="button" className="min-h-11" onClick={()=>setQuestion("我想讲一段回忆。请从一个简单的问题开始，一次只问一件事。")}>引导我回忆</button>
                 {chat.turns.length > 0 && <button type="button" className="min-h-11" onClick={()=>setDiary(true)}>整理成日记</button>}
             </div>}
-            {agent && revision>0 && !memoryOpen && <VoiceBar key={agent.id} owner={owner} agent={agent.id} interrupt={()=>audio.stop()} receive={(text,live)=>{
+            {needsSync && <div role="status" className="flex shrink-0 items-center gap-2 text-sm">
+                <span>对话状态已变化，输入已保留。请同步后核对消息。</span>
+                <button type="button" className="min-h-11 shrink-0 px-2" disabled={syncing || busy} onClick={()=>void syncChat()}>{syncing?'同步中…':'同步对话'}</button>
+            </div>}
+            {agent && revision>0 && !memoryOpen && !needsSync && <VoiceBar key={agent.id} owner={owner} agent={agent.id} interrupt={()=>audio.stop()} receive={(text,live)=>{
                 if (audio.element.current && !audio.element.current.paused && /^(嗯+|哦+|对对|是的)[。！]?$/.test(text.trim())) return;
                 audio.stop();
                 if (busy || pending || active.current || question) {
@@ -529,7 +554,7 @@ function ChatRoom({owner,current,leave}:{owner:string; current:{agent:Assistant;
             }}/>}
             {audio.status && <p role="status">{audio.status}</p>}
             {audio.clip && <audio ref={audio.element} aria-label="伴侣对白" controls src={audio.clip.url} onPlaying={()=>audio.clip?.report("playing")} onEnded={()=>audio.clip?.report("completed")} onError={()=>audio.clip?.report("failed")} />}
-            <form className="flex shrink-0 items-end gap-2" onSubmit={event=>{event.preventDefault();void send();}}><textarea className={input} aria-label="消息" placeholder="聊点什么…" disabled={stopping || (!isWriter && (busy || !!pending))} maxLength={4000} value={question} onChange={event=>setQuestion(event.target.value)}/><button className="min-h-11 shrink-0 rounded-lg bg-primary px-4" disabled={(busy && !canAppend) || !!pending || !question.trim()}>发送</button></form>
+            <form className="flex shrink-0 items-end gap-2" onSubmit={event=>{event.preventDefault();void send();}}><textarea className={input} aria-label="消息" placeholder="聊点什么…" disabled={stopping || (!isWriter && (busy || !!pending))} maxLength={4000} value={question} onChange={event=>setQuestion(event.target.value)}/><button className="min-h-11 shrink-0 rounded-lg bg-primary px-4" disabled={needsSync || syncing || (busy && !canAppend) || !!pending || !question.trim()}>发送</button></form>
         </>}
     </main>;
 }

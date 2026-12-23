@@ -130,6 +130,29 @@ it.each([410,422,409])('restores rejected input without another request for HTTP
 });
 
 
+it('keeps a conflicted draft through failed sync and uses the latest revision only on explicit resend', async()=>{
+    const {fetch,input,send} = await writerRoom();
+    fetch.mockResolvedValueOnce(new Response(null,{status:409}));
+    send('刚才的消息');
+    const sync = await screen.findByText('同步对话');
+    expect((screen.getByText('发送') as HTMLButtonElement).disabled).toBe(true);
+    fetch.mockResolvedValueOnce(new Response(null,{status:503}));
+    fireEvent.click(sync);
+    await screen.findByText('同步对话');
+    expect(input.value).toBe('刚才的消息');
+    fetch.mockResolvedValueOnce(Response.json({revision:7,profile:{name:'小星',background:'',voice:'',mood:'平静',knowledge:'',personality:''},turns:[{question:'另一条消息',reply:'已经收到',emotion:'平静'}]}));
+    fireEvent.click(await screen.findByText('同步对话'));
+    await screen.findByText('已经收到');
+    expect(input.value).toBe('刚才的消息');
+    const submissions = ()=>fetch.mock.calls.filter(([url])=>String(url).endsWith('/companion/turn'));
+    expect(submissions()).toHaveLength(1);
+    fetch.mockImplementationOnce(async(_,options)=>receipt(options,'重发成功'));
+    fireEvent.click(screen.getByText('发送'));
+    await screen.findByText('重发成功');
+    expect(submissions()).toHaveLength(2);
+    expect(JSON.parse(String(submissions()[1][1]?.body)).revision).toBe(7);
+});
+
 it('submits only explicitly selected diary material after preview', async()=>{
     const {fetch,send} = await writerRoom();
     fetch.mockImplementationOnce(async(_,options)=>{
